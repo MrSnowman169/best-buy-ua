@@ -18,7 +18,7 @@ abstract class HtmlSource(
     abstract fun url(query: String): String
     abstract fun parse(doc: Document): List<Offer>
 
-    override suspend fun search(query: String, used: Boolean, env: SourceEnv): List<Offer> {
+    override suspend fun search(query: String, used: Boolean, env: SourceEnv, refurbished: Boolean): List<Offer> {
         val url = url(query)
         return parse(Jsoup.parse(env.http.get(url), url))
     }
@@ -138,6 +138,7 @@ object Epicentr : HtmlSource("epicentr", "Епіцентр", SourceKind.MARKETPL
 }
 
 object Brain : HtmlSource("brain", "Brain") {
+    override val verified = true
     override fun url(query: String) = "https://brain.com.ua/ukr/search/?Search=${enc(query)}"
     override fun parse(doc: Document) = doc.select("div.br-pp.goods-block__item[data-pid]").mapNotNull { c ->
         val a = c.select("a[href]").firstOrNull { it.text().length > 3 } ?: return@mapNotNull null
@@ -229,6 +230,7 @@ object Telemart : HtmlSource("telemart", "Telemart") {
 
 /** Apple reseller; its catalogue mixes new and used ("б/у") devices, marked per card. */
 object Jabko : HtmlSource("jabko", "Ябко") {
+    override val verified = true
     override val handlesUsed = true
     override fun url(query: String) = "https://jabko.ua/search/?q=${enc(query)}"
     override fun parse(doc: Document) = doc.select("div.catalog-product-item").mapNotNull { c ->

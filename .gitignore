@@ -26,3 +26,6 @@ captures/
 .externalNativeBuild/
 .cxx/
 .DS_Store
+
+# Local agent tooling
+.claude/

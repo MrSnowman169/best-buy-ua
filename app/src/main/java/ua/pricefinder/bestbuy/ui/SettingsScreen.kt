@@ -26,7 +26,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.remember
+import kotlin.math.roundToInt
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,7 +45,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ua.pricefinder.bestbuy.AppViewModel
+import ua.pricefinder.bestbuy.data.AiProvider
 import ua.pricefinder.bestbuy.data.Lang
+import ua.pricefinder.bestbuy.data.Ranking
 import ua.pricefinder.bestbuy.data.Settings
 import ua.pricefinder.bestbuy.data.ThemeMode
 import ua.pricefinder.bestbuy.data.sources.Sources
@@ -49,7 +57,6 @@ import ua.pricefinder.bestbuy.data.sources.Sources
 fun SettingsScreen(vm: AppViewModel, settings: Settings, editKeyInitially: Boolean, onBack: () -> Unit) {
     val s = LocalStrings.current
     val scheme = MaterialTheme.colorScheme
-    var editingKey by rememberSaveable { mutableStateOf(editKeyInitially) }
     var historyCleared by rememberSaveable { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -86,29 +93,36 @@ fun SettingsScreen(vm: AppViewModel, settings: Settings, editKeyInitially: Boole
                     }
                 }
             }
-            Section(s.geminiKey) {
-                val hasKey = settings.apiKey.isNotEmpty()
-                Column(Modifier.animateContentSize()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (hasKey) s.keySet + " · ••••" + settings.apiKey.takeLast(4) else s.keyNotSet,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = if (hasKey) scheme.onSurface else scheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (!editingKey) TextButton(onClick = { editingKey = true }) { Text(s.keyChange) }
-                    }
-                    AnimatedVisibility(editingKey) {
-                        Column {
-                            Spacer(Modifier.height(8.dp))
-                            ApiKeyForm(vm = vm, saveLabel = s.save, onSaved = { editingKey = false })
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                TextButton(onClick = { editingKey = false }) { Text(s.cancel) }
-                                if (hasKey) TextButton(onClick = { vm.clearApiKey(); editingKey = false }) { Text(s.keyRemove, color = scheme.error) }
-                            }
-                        }
-                    }
+            Section(s.topSize) {
+                var size by remember(settings.topSize) { mutableStateOf(settings.topSize.toFloat()) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(s.topSizeBody, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Text(s.topN(size.roundToInt()), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = scheme.primary)
                 }
+                Slider(
+                    value = size,
+                    onValueChange = { size = it },
+                    onValueChangeFinished = { vm.setTopSize(size.roundToInt()) },
+                    valueRange = Ranking.TOP_SIZE.toFloat()..Ranking.MAX_TOP_SIZE.toFloat(),
+                    steps = (Ranking.MAX_TOP_SIZE - Ranking.TOP_SIZE) / 10 - 1,
+                )
+            }
+            Section(s.verifiedOnly) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        s.verifiedOnlyBody(Sources.all.filter { it.verified }.joinToString(", ") { it.name }),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Switch(checked = settings.verifiedOnly, onCheckedChange = vm::setVerifiedOnly)
+                }
+            }
+            Section(s.assistantsTitle) {
+                KeyBlock(vm, AiProvider.GEMINI, s.geminiKey, null, settings.apiKey, editKeyInitially)
+                HorizontalDivider(Modifier.padding(vertical = 12.dp), color = scheme.outlineVariant.copy(alpha = 0.5f))
+                KeyBlock(vm, AiProvider.OPENROUTER, s.openRouterKey, s.openRouterBody, settings.openRouterKey, false)
             }
             Section(s.history) {
                 OutlinedButton(
@@ -125,6 +139,41 @@ fun SettingsScreen(vm: AppViewModel, settings: Settings, editKeyInitially: Boole
                 Text(s.rateNote, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+/** One assistant key: its state, and the form to add, replace or remove it. */
+@Composable
+private fun KeyBlock(vm: AppViewModel, provider: AiProvider, title: String, body: String?, key: String, editInitially: Boolean) {
+    val s = LocalStrings.current
+    val scheme = MaterialTheme.colorScheme
+    var editing by rememberSaveable(provider) { mutableStateOf(editInitially) }
+    val hasKey = key.isNotEmpty()
+    Column(Modifier.animateContentSize()) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+        if (body != null) {
+            Spacer(Modifier.height(2.dp))
+            Text(body, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (hasKey) s.keySet + " · ••••" + key.takeLast(4) else s.keyNotSet,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (hasKey) scheme.secondary else scheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            if (!editing) TextButton(onClick = { editing = true }) { Text(if (hasKey) s.keyChange else s.assistantAddKey) }
+        }
+        AnimatedVisibility(editing) {
+            Column {
+                Spacer(Modifier.height(8.dp))
+                ApiKeyForm(vm = vm, provider = provider, saveLabel = s.save, onSaved = { editing = false })
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = { editing = false }) { Text(s.cancel) }
+                    if (hasKey) TextButton(onClick = { vm.clearApiKey(provider); editing = false }) { Text(s.keyRemove, color = scheme.error) }
+                }
+            }
         }
     }
 }

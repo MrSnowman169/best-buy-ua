@@ -8,12 +8,17 @@ import java.net.URLDecoder
 /** Prom.ua embeds the search listing as JSON inside the page. Sells both new and used goods. */
 object Prom : Source {
     override val id = "prom"
+    override val verified = true
     override val name = "Prom"
     override val kind = SourceKind.MARKETPLACE
     override val handlesUsed = true
 
-    override suspend fun search(query: String, used: Boolean, env: SourceEnv): List<Offer> {
-        val term = if (used) "$query б/у" else query
+    override suspend fun search(query: String, used: Boolean, env: SourceEnv, refurbished: Boolean): List<Offer> {
+        val term = when {
+            refurbished -> "$query відновлений"
+            used -> "$query б/у"
+            else -> query
+        }
         val html = env.http.get("https://prom.ua/ua/search?search_term=${enc(term)}")
         val marker = html.indexOf("window.ApolloCacheState")
         if (marker < 0) return emptyList()
@@ -52,7 +57,7 @@ object Citrus : Source {
     override val handlesUsed = true
     private const val BASE = "https://citrus.ua"
 
-    override suspend fun search(query: String, used: Boolean, env: SourceEnv): List<Offer> {
+    override suspend fun search(query: String, used: Boolean, env: SourceEnv, refurbished: Boolean): List<Offer> {
         val url = "$BASE/search/?query=${enc(query)}"
         val data = Jsoup.parse(env.http.get(url), url).selectFirst("script#__NEXT_DATA__")?.data() ?: return emptyList()
         val props = lenientJson.parseToJsonElement(data)["props"]["pageProps"]
@@ -88,10 +93,11 @@ object Olx : Source {
     override val kind = SourceKind.CLASSIFIEDS
     override val handlesUsed = true
 
-    override suspend fun search(query: String, used: Boolean, env: SourceEnv): List<Offer> {
-        val state = if (used) "used" else "new"
-        val url = "https://www.olx.ua/api/v1/offers/?offset=0&limit=40&query=${enc(query)}" +
-            "&currency=UAH&filter_enum_state%5B0%5D=$state"
+    override suspend fun search(query: String, used: Boolean, env: SourceEnv, refurbished: Boolean): List<Offer> {
+        // Refurbished goods are advertised under either state, so they are found by wording instead.
+        val term = if (refurbished) "$query відновлений" else query
+        val state = if (refurbished) "" else "&filter_enum_state%5B0%5D=" + (if (used) "used" else "new")
+        val url = "https://www.olx.ua/api/v1/offers/?offset=0&limit=40&query=${enc(term)}&currency=UAH$state"
         val root = lenientJson.parseToJsonElement(env.http.get(url, accept = "application/json"))
         return root["data"].arr.mapNotNull { ad ->
             val title = ad["title"].str ?: return@mapNotNull null

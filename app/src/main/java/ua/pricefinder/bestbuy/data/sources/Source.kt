@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
+import ua.pricefinder.bestbuy.data.Condition
 import ua.pricefinder.bestbuy.data.Offer
 import ua.pricefinder.bestbuy.data.SourceKind
 import ua.pricefinder.bestbuy.data.net.Http
@@ -26,7 +27,14 @@ interface Source {
     /** Whether this site is queried when the "used" switch is on. */
     val handlesUsed: Boolean get() = false
 
-    suspend fun search(query: String, used: Boolean, env: SourceEnv): List<Offer>
+    /** Part of the "verified shops" short list the user can limit the search to. */
+    val verified: Boolean get() = false
+
+    /**
+     * [used] asks for non-new goods. [refurbished] narrows that to refurbished ones only, which
+     * matters for sites that find such goods by wording rather than by a section of the catalogue.
+     */
+    suspend fun search(query: String, used: Boolean, env: SourceEnv, refurbished: Boolean = false): List<Offer>
 }
 
 class SourceEnv(val http: Http, val web: WebScraper)
@@ -129,7 +137,11 @@ internal fun offer(
     priceIsFrom = priceIsFrom,
     image = image?.takeIf { it.startsWith("http") },
     inStock = inStock,
-    used = used || USED_MARK.containsMatchIn(title),
+    condition = when {
+        REFURB_MARK.containsMatchIn(title) -> Condition.REFURBISHED
+        used || USED_MARK.containsMatchIn(title) -> Condition.USED
+        else -> Condition.NEW
+    },
     seller = seller?.trim()?.takeIf { it.isNotEmpty() },
     rating = rating?.takeIf { it > 0f }?.coerceAtMost(5f),
     reviews = reviews?.takeIf { it > 0 },
@@ -138,9 +150,15 @@ internal fun offer(
 
 private val SPACES_RUN = Regex("""\s+""")
 
-/** Title wording that marks an item as second-hand, refurbished or shop-soiled. */
+/** Title wording that marks an item as second-hand. */
 private val USED_MARK = Regex(
-    """(?<![\p{L}\p{N}])(б/у|б/в|б\.у\.?|б\.в\.?|бу|вживан\p{L}*|відновлен\p{L}*|восстановлен\p{L}*|refurbished|renewed|used|ref|cpo|pre-owned|open box|""" +
-        """уцінк\p{L}*|уценк\p{L}*|як нов\p{L}*|как нов\p{L}*|вітринн\p{L}*|витринн\p{L}*)(?![\p{L}\p{N}])""",
+    """(?<![\p{L}\p{N}])(б/у|б/в|б\.у\.?|б\.в\.?|бу|вживан\p{L}*|used|pre-owned|підтриман\p{L}*|подержан\p{L}*)(?![\p{L}\p{N}])""",
+    RegexOption.IGNORE_CASE,
+)
+
+/** Title wording for refurbished, shop-soiled, ex-display or open-box goods. */
+private val REFURB_MARK = Regex(
+    """(?<![\p{L}\p{N}])(відновлен(?:ий|а|е|і|ого|ому|им|их|ими|ої|у)|восстановленн\p{L}*|refurbished|renewed|ref|cpo|open box|""" +
+        """уцінк\p{L}*|уцінен\p{L}*|уценк\p{L}*|уценен\p{L}*|як нов\p{L}*|как нов\p{L}*|вітринн\p{L}*|витринн\p{L}*)(?![\p{L}\p{N}])""",
     RegexOption.IGNORE_CASE,
 )

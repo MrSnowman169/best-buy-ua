@@ -56,14 +56,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ua.pricefinder.bestbuy.AppViewModel
 import ua.pricefinder.bestbuy.data.ChatMessage
-import ua.pricefinder.bestbuy.data.GeminiException
+import ua.pricefinder.bestbuy.data.AiException
 import ua.pricefinder.bestbuy.data.Lang
 import ua.pricefinder.bestbuy.data.Settings
 
@@ -74,7 +79,7 @@ fun AssistantScreen(vm: AppViewModel, settings: Settings, onBack: () -> Unit, on
     val chat by vm.chat.collectAsStateWithLifecycle()
     val scheme = MaterialTheme.colorScheme
     val lang = settings.lang ?: Lang.UK
-    val hasKey = settings.apiKey.isNotEmpty()
+    val hasKey = settings.aiKeys.any
     var input by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
 
@@ -94,6 +99,21 @@ fun AssistantScreen(vm: AppViewModel, settings: Settings, onBack: () -> Unit, on
             Text(s.assistant, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             AnimatedVisibility(chat.messages.isNotEmpty(), enter = fadeIn(), exit = fadeOut()) {
                 IconButton(onClick = vm::clearChat) { Icon(Icons.Rounded.Refresh, s.newChat, tint = scheme.onSurfaceVariant) }
+            }
+        }
+
+        // The product this conversation is about (opened from a product card).
+        chat.about?.let { about ->
+            Surface(shape = MaterialTheme.shapes.medium, color = scheme.surface, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ProductThumb(about.image, 44.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(s.assistantAbout, style = MaterialTheme.typography.labelSmall, color = scheme.primary)
+                        Text(about.title, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(formatPrice(about.price) + " · " + about.sourceName, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1)
+                    }
+                }
             }
         }
 
@@ -119,7 +139,7 @@ fun AssistantScreen(vm: AppViewModel, settings: Settings, onBack: () -> Unit, on
                     Column(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp)) {
                         Text(s.assistantIntro, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)
                         Spacer(Modifier.height(16.dp))
-                        s.assistantSuggestions.forEach { suggestion ->
+                        (if (chat.about != null) s.assistantProductSuggestions else s.assistantSuggestions).forEach { suggestion ->
                             Surface(
                                 onClick = { send(suggestion) },
                                 shape = MaterialTheme.shapes.medium,
@@ -139,10 +159,10 @@ fun AssistantScreen(vm: AppViewModel, settings: Settings, onBack: () -> Unit, on
                 item(key = "error") {
                     Text(
                         when (kind) {
-                            GeminiException.Kind.BAD_KEY -> s.keyBad
-                            GeminiException.Kind.QUOTA -> s.keyQuota
-                            GeminiException.Kind.NETWORK -> s.keyNetwork
-                            GeminiException.Kind.OTHER -> s.keyOther
+                            AiException.Kind.BAD_KEY -> s.keyBad
+                            AiException.Kind.QUOTA -> s.keyQuota
+                            AiException.Kind.NETWORK -> s.keyNetwork
+                            AiException.Kind.OTHER -> s.keyOther
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.error,
@@ -178,7 +198,7 @@ fun AssistantScreen(vm: AppViewModel, settings: Settings, onBack: () -> Unit, on
 @Composable
 private fun Bubble(message: ChatMessage, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    Row(modifier.fillMaxWidth(), horizontalArrangement = if (message.fromUser) Arrangement.End else Arrangement.Start) {
+    Column(modifier.fillMaxWidth(), horizontalAlignment = if (message.fromUser) Alignment.End else Alignment.Start) {
         Surface(
             shape = RoundedCornerShape(
                 topStart = 20.dp, topEnd = 20.dp,
@@ -191,12 +211,16 @@ private fun Bubble(message: ChatMessage, modifier: Modifier = Modifier) {
         ) {
             SelectionContainer {
                 Text(
-                    message.text,
+                    if (message.fromUser) AnnotatedString(message.text) else markdownLite(message.text),
                     style = MaterialTheme.typography.bodyLarge,
                     color = if (message.fromUser) scheme.onPrimary else scheme.onSurface,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 )
             }
+        }
+        // Which assistant answered: it changes when the spare key takes over.
+        if (message.provider != null) {
+            Text(message.provider.label, style = MaterialTheme.typography.labelSmall, color = scheme.outline, modifier = Modifier.padding(start = 8.dp, top = 2.dp))
         }
     }
 }
@@ -216,4 +240,20 @@ private fun Typing(modifier: Modifier = Modifier) {
             }
         }
     }
+}
+
+private val BOLD = Regex("""\*\*(.+?)\*\*""")
+private val BULLET = Regex("""(?m)^\s*[*-]\s+""")
+private val HEADING = Regex("""(?m)^#{1,4}\s+""")
+
+/** Models answer in Markdown; show its bold and bullets instead of the raw asterisks. */
+private fun markdownLite(text: String): AnnotatedString = buildAnnotatedString {
+    val clean = text.replace(BULLET, "• ").replace(HEADING, "")
+    var at = 0
+    for (m in BOLD.findAll(clean)) {
+        append(clean.substring(at, m.range.first))
+        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(m.groupValues[1]) }
+        at = m.range.last + 1
+    }
+    append(clean.substring(at))
 }

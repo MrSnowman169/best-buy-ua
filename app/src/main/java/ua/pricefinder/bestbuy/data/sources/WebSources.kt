@@ -20,7 +20,7 @@ abstract class WebSource(
     abstract fun url(query: String, used: Boolean): String
     abstract val tiles: String
 
-    override suspend fun search(query: String, used: Boolean, env: SourceEnv): List<Offer> {
+    override suspend fun search(query: String, used: Boolean, env: SourceEnv, refurbished: Boolean): List<Offer> {
         val raw = env.web.load(url(query, used), wrap(tiles))
         return lenientJson.parseToJsonElement(raw).arr.mapNotNull { e ->
             val title = e["t"].str?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -63,6 +63,7 @@ abstract class WebSource(
 }
 
 object Rozetka : WebSource("rozetka", "Rozetka", SourceKind.MARKETPLACE) {
+    override val verified = true
     override val handlesUsed = true
     override fun url(query: String, used: Boolean) = "https://rozetka.com.ua/ua/search/?text=${enc(query)}"
     override val tiles = """
@@ -76,6 +77,7 @@ object Rozetka : WebSource("rozetka", "Rozetka", SourceKind.MARKETPLACE) {
 }
 
 object Comfy : WebSource("comfy", "Comfy") {
+    override val verified = true
     override fun url(query: String, used: Boolean) = "https://comfy.ua/ua/search/?q=${enc(query)}"
     override val tiles = """
         QA(document,'.product-tile-catalog').map(function(c){

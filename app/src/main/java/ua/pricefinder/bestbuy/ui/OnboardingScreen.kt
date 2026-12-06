@@ -64,7 +64,9 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import ua.pricefinder.bestbuy.AppViewModel
 import ua.pricefinder.bestbuy.data.Gemini
-import ua.pricefinder.bestbuy.data.GeminiException
+import ua.pricefinder.bestbuy.data.AiException
+import ua.pricefinder.bestbuy.data.AiProvider
+import ua.pricefinder.bestbuy.data.OpenRouter
 import ua.pricefinder.bestbuy.data.Lang
 import ua.pricefinder.bestbuy.data.Settings
 
@@ -160,7 +162,9 @@ private fun ApiKeyStep(vm: AppViewModel, onBack: () -> Unit, onDone: () -> Unit)
         Spacer(Modifier.height(10.dp))
         Text(s.keyBody, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(24.dp))
-        ApiKeyForm(vm = vm, saveLabel = s.continueBtn, onSaved = onDone)
+        ApiKeyForm(vm = vm, provider = AiProvider.GEMINI, saveLabel = s.continueBtn, onSaved = onDone)
+        Spacer(Modifier.height(8.dp))
+        Text(s.keyLater, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = onBack) { Text(s.back) }
@@ -171,20 +175,21 @@ private fun ApiKeyStep(vm: AppViewModel, onBack: () -> Unit, onDone: () -> Unit)
 
 /** Key field + "get a key" link + validating save button. Shared by onboarding and settings. */
 @Composable
-fun ApiKeyForm(vm: AppViewModel, saveLabel: String, onSaved: () -> Unit) {
+fun ApiKeyForm(vm: AppViewModel, provider: AiProvider, saveLabel: String, onSaved: () -> Unit) {
     val s = LocalStrings.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var key by rememberSaveable { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<GeminiException.Kind?>(null) }
+    var error by remember { mutableStateOf<AiException.Kind?>(null) }
+    val gemini = provider == AiProvider.GEMINI
 
     fun save() {
         if (key.isBlank() || checking) return
         checking = true
         error = null
         scope.launch {
-            error = vm.saveApiKey(key)
+            error = vm.saveApiKey(provider, key)
             checking = false
             if (error == null) onSaved()
         }
@@ -194,7 +199,7 @@ fun ApiKeyForm(vm: AppViewModel, saveLabel: String, onSaved: () -> Unit) {
         OutlinedTextField(
             value = key,
             onValueChange = { key = it.trim(); error = null },
-            label = { Text(s.keyHint) },
+            label = { Text(if (gemini) s.keyHint else s.openRouterHint) },
             singleLine = true,
             isError = error != null,
             visualTransformation = PasswordVisualTransformation(),
@@ -202,10 +207,10 @@ fun ApiKeyForm(vm: AppViewModel, saveLabel: String, onSaved: () -> Unit) {
             keyboardActions = KeyboardActions(onDone = { save() }),
             supportingText = {
                 val message = when (error) {
-                    GeminiException.Kind.BAD_KEY -> s.keyBad
-                    GeminiException.Kind.QUOTA -> s.keyQuota
-                    GeminiException.Kind.NETWORK -> s.keyNetwork
-                    GeminiException.Kind.OTHER -> s.keyOther
+                    AiException.Kind.BAD_KEY -> s.keyBad
+                    AiException.Kind.QUOTA -> s.keyQuota
+                    AiException.Kind.NETWORK -> s.keyNetwork
+                    AiException.Kind.OTHER -> s.keyOther
                     null -> null
                 }
                 if (message != null) Text(message)
@@ -215,12 +220,12 @@ fun ApiKeyForm(vm: AppViewModel, saveLabel: String, onSaved: () -> Unit) {
         )
         Spacer(Modifier.height(4.dp))
         FilledTonalButton(
-            onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Gemini.KEY_PAGE)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
+            onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(if (gemini) Gemini.KEY_PAGE else OpenRouter.KEY_PAGE)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
             modifier = Modifier.fillMaxWidth().height(50.dp),
         ) {
             Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text(s.keyGet)
+            Text(if (gemini) s.keyGet else s.openRouterGet, maxLines = 1)
         }
         Spacer(Modifier.height(12.dp))
         Button(

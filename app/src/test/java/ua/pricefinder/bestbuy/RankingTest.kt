@@ -53,6 +53,13 @@ class RankingTest {
         assertTrue(Ranking.relevance("iphone15", "Apple iPhone 15 128GB") >= 0.9f)
     }
 
+    @Test fun multiSizeListingsAndPartsAreFiltered() {
+        assertTrue(Ranking.isAccessory("телевизор samsung 55", "Телевизор Samsung Smart TV 22 24 32 34 42 43 50 55 дюймов WiFi"))
+        assertFalse(Ranking.isAccessory("телевизор samsung 55", "Телевізор Samsung Crystal U8072H 55\" LED UHD 4K (UE55U8072H)"))
+        assertTrue(Ranking.isAccessory("dyson v15", "Корпус з двигуном та циклоном Dyson V15 (SV22), жовтий"))
+        assertFalse(Ranking.isAccessory("dyson v15", "Пилосос Dyson V15 Origin Nickel/Red (490720-01)"))
+    }
+
     @Test fun fakesAndBrokenItemsAreFiltered() {
         assertTrue(Ranking.isAccessory("samsung s24", "Підробка Samsung s24 Ultra"))
         assertTrue(Ranking.isAccessory("iphone 15", "Iphone 15 black icloud"))

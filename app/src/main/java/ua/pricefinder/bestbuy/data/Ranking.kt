@@ -11,6 +11,7 @@ package ua.pricefinder.bestbuy.data
 object Ranking {
 
     const val TOP_SIZE = 10
+    const val MAX_TOP_SIZE = 50
     const val PER_SOURCE_LIMIT = 3
 
     // ---------- text normalisation ----------
@@ -205,7 +206,7 @@ object Ranking {
 
     /** Word stems (normalised) naming things you buy *for* a product rather than the product itself. */
     private val ACCESSORY_STEMS = listOf(
-        "чехол", "чехл", "чохол", "чохл", "накладк", "бампер", "скло", "стекл", "пленк", "пливк", "кабел", "шнур",
+        "чехол", "чехл", "чохол", "чохл", "корпус", "двигун", "двигател", "мотор", "плата", "шлейф", "накладк", "бампер", "скло", "стекл", "пленк", "пливк", "кабел", "шнур",
         "зарядн", "зарядк", "заряджа", "адаптер", "переходник", "перехидник", "аккумулятор", "акумулятор",
         "ремешок", "ремешк", "реминец", "реминц", "держател", "тримач", "креплен", "криплен", "подставк", "пидставк",
         "кеис", "бленд", "кришк", "заглушк", "клетк", "клитк", "штатив", "стилус", "защитн", "захисн", "наклеик",
@@ -280,6 +281,12 @@ object Ranking {
             }.toSet()
             if (siblings.size >= 3) return true
         }
+        // 4. One listing for every size or model at once ("Телевизор 22 24 32 43 50 55 дюймов"):
+        //    the price shown belongs to the smallest one, not to what was searched for.
+        for (n in q.numbers) {
+            val others = t.filter { it != n && it.length == n.length && it.all(Char::isDigit) }.toSet()
+            if (n in t && others.size >= 3) return true
+        }
         return false
     }
 
@@ -325,26 +332,48 @@ object Ranking {
         return (rating * n + 3.5 * 10) / (n + 10)
     }
 
-    /** Applies [filters] and returns at most [TOP_SIZE] offers, at most [PER_SOURCE_LIMIT] per site. */
-    fun top(annotated: List<Offer>, filters: Filters): List<Offer> {
+    /** Category of a shop title, remembered because the same titles are ranked again on every update. */
+    private val categoryCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun categoryOf(title: String): Category? =
+        Categories.byId(categoryCache.getOrPut(title) { Categories.classify(title)?.id ?: "" }.ifEmpty { null })
+
+    /** True when [title] is the kind of product [selected] stands for; titles of unknown kind stay visible. */
+    fun inCategory(selected: Category, title: String): Boolean {
+        val c = categoryOf(title) ?: return true
+        return c.id == selected.id || c.parentId == selected.id
+    }
+
+    /** Per-site share of the top list: three of ten, growing with the list. */
+    fun perSourceLimit(size: Int): Int = maxOf(PER_SOURCE_LIMIT, size * PER_SOURCE_LIMIT / TOP_SIZE)
+
+    /** Applies [filters] and [options] and returns the top list: cheapest (or best reviewed) first. */
+    fun top(annotated: List<Offer>, filters: Filters, options: TopOptions = TopOptions()): List<Offer> {
         var pool = annotated.filter { it.relevance >= MIN_RELEVANCE }
         // If our matching rejected everything, trust the shops' own search rather than show nothing.
         if (pool.isEmpty()) pool = annotated
-        if (filters.hideAccessories) pool = pool.filter { !it.accessory }
+        val category = options.category
+        if (category != null) pool = pool.filter { inCategory(category, it.title) }
+        if (filters.hideAccessories) pool = pool.filter { o ->
+            // A category picked by hand says what the product is, even if it looks like an accessory for the query.
+            !o.accessory || (category != null && options.categoryPicked && categoryOf(o.title)?.let { it.id == category.id || it.parentId == category.id } == true)
+        }
         if (filters.hideOutOfStock) pool = pool.filter { it.inStock }
 
         val comparator: Comparator<Offer> = when (filters.sort) {
             SortMode.PRICE -> compareBy<Offer> { !it.inStock }.thenBy { it.price }
             SortMode.SELLER_REVIEWS -> compareBy<Offer> { !it.inStock }.thenByDescending { reviewScore(it) }.thenBy { it.price }
         }
+        val size = options.size.coerceIn(TOP_SIZE, MAX_TOP_SIZE)
+        val limit = perSourceLimit(size)
         val perSource = HashMap<String, Int>()
-        val result = ArrayList<Offer>(TOP_SIZE)
+        val result = ArrayList<Offer>(size)
         for (o in pool.sortedWith(comparator)) {
-            val used = perSource[o.sourceId] ?: 0
-            if (used >= PER_SOURCE_LIMIT) continue
-            perSource[o.sourceId] = used + 1
+            val taken = perSource[o.sourceId] ?: 0
+            if (taken >= limit) continue
+            perSource[o.sourceId] = taken + 1
             result += o
-            if (result.size == TOP_SIZE) break
+            if (result.size == size) break
         }
         return result
     }

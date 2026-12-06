@@ -27,7 +27,18 @@ data class SearchProgress(
  */
 class SearchEngine(private val env: SourceEnv) {
 
-    fun search(query: String, used: Boolean, sources: List<Source> = Sources.forMode(used)): Flow<SearchProgress> = channelFlow {
+    /**
+     * [conditions] is what the user wants to see: new goods, used, refurbished, or used and
+     * refurbished together. New goods are never mixed with the other two.
+     */
+    fun search(
+        query: String,
+        conditions: Set<Condition>,
+        verifiedOnly: Boolean = false,
+        sources: List<Source> = Sources.forMode(Condition.NEW !in conditions, verifiedOnly),
+    ): Flow<SearchProgress> = channelFlow {
+        val used = Condition.NEW !in conditions
+        val refurbishedOnly = conditions == setOf(Condition.REFURBISHED)
         val statuses = LinkedHashMap<String, SourceStatus>()
         sources.forEach { statuses[it.id] = SourceStatus(it.id, it.name, SourceState.LOADING) }
         val offers = ArrayList<Offer>()
@@ -37,7 +48,7 @@ class SearchEngine(private val env: SourceEnv) {
         coroutineScope {
             for (source in sources) launch {
                 val result = try {
-                    Result.success(withTimeout(SOURCE_TIMEOUT_MS) { source.search(query, used, env) })
+                    Result.success(withTimeout(SOURCE_TIMEOUT_MS) { source.search(query, used, env, refurbishedOnly) })
                 } catch (e: Throwable) {
                     // A cancelled search must stop quietly; a slow or broken site must not break the rest.
                     if (e is CancellationException) currentCoroutineContext().ensureActive()
@@ -45,7 +56,7 @@ class SearchEngine(private val env: SourceEnv) {
                 }
                 lock.withLock {
                     // Some sites mix new and used goods in one listing: keep only what was asked for.
-                    val found = result.getOrNull().orEmpty().filter { it.used == used }
+                    val found = result.getOrNull().orEmpty().filter { it.condition in conditions }
                     offers += found
                     statuses[source.id] = SourceStatus(
                         source.id, source.name,

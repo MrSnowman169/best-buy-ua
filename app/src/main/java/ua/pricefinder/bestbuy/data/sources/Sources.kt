@@ -7,5 +7,6 @@ object Sources {
         Comfy, Foxtrot, Citrus, Moyo, Epicentr, Brain, Stylus, Telemart, Kasta, PriceNavigator, Olx,
     )
 
-    fun forMode(used: Boolean): List<Source> = all.filter { if (used) it.handlesUsed else it.handlesNew }
+    fun forMode(used: Boolean, verifiedOnly: Boolean = false): List<Source> =
+        all.filter { (if (used) it.handlesUsed else it.handlesNew) && (!verifiedOnly || it.verified) }
 }

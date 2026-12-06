@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -23,7 +24,27 @@ enum class Lang(val code: String) { RU("ru"), UK("uk") }
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 @Serializable
-data class HistoryEntry(val query: String, val used: Boolean = false, val time: Long = 0L)
+data class HistoryEntry(val query: String, val used: Boolean = false, val time: Long = 0L, val refurbished: Boolean = false)
+
+@Serializable
+data class SavedFolder(val id: String, val name: String)
+
+/** A product the user bookmarked. [folderId] null means "not in a folder yet". */
+@Serializable
+data class SavedItem(
+    val url: String,
+    val title: String,
+    val price: Double,
+    val sourceId: String,
+    val sourceName: String,
+    val image: String? = null,
+    val condition: Condition = Condition.NEW,
+    val folderId: String? = null,
+    val savedAt: Long = 0L,
+)
+
+@Serializable
+data class Saved(val folders: List<SavedFolder> = emptyList(), val items: List<SavedItem> = emptyList())
 
 data class Settings(
     /** null until the user picks a language on first launch. */
@@ -31,11 +52,20 @@ data class Settings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
     /** Decrypted Gemini API key, or "" when not set. */
     val apiKey: String = "",
+    /** Decrypted OpenRouter API key (the spare assistant), or "" when not set. */
+    val openRouterKey: String = "",
     /** True once the first-run screens (language, API key) are finished. */
     val onboarded: Boolean = false,
     val history: List<HistoryEntry> = emptyList(),
     val filters: Filters = Filters(),
-)
+    /** How many offers the top list holds: 10..50. */
+    val topSize: Int = Ranking.TOP_SIZE,
+    /** Search only the short list of verified shops. */
+    val verifiedOnly: Boolean = false,
+    val saved: Saved = Saved(),
+) {
+    val aiKeys: AiKeys get() = AiKeys(apiKey, openRouterKey)
+}
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
@@ -46,6 +76,10 @@ class Prefs(private val context: Context) {
         val lang = stringPreferencesKey("lang")
         val theme = stringPreferencesKey("theme")
         val apiKey = stringPreferencesKey("gemini_key_enc")
+        val openRouterKey = stringPreferencesKey("openrouter_key_enc")
+        val topSize = intPreferencesKey("top_size")
+        val verifiedOnly = booleanPreferencesKey("verified_only")
+        val saved = stringPreferencesKey("saved")
         val onboarded = booleanPreferencesKey("onboarded")
         val history = stringPreferencesKey("history")
         val sort = stringPreferencesKey("sort")
@@ -60,6 +94,10 @@ class Prefs(private val context: Context) {
             lang = Lang.entries.firstOrNull { it.code == p[Keys.lang] },
             theme = ThemeMode.entries.firstOrNull { it.name == p[Keys.theme] } ?: ThemeMode.SYSTEM,
             apiKey = p[Keys.apiKey]?.let(KeyVault::decrypt).orEmpty(),
+            openRouterKey = p[Keys.openRouterKey]?.let(KeyVault::decrypt).orEmpty(),
+            topSize = (p[Keys.topSize] ?: Ranking.TOP_SIZE).coerceIn(Ranking.TOP_SIZE, Ranking.MAX_TOP_SIZE),
+            verifiedOnly = p[Keys.verifiedOnly] ?: false,
+            saved = p[Keys.saved]?.let { runCatching { json.decodeFromString<Saved>(it) }.getOrNull() } ?: Saved(),
             onboarded = p[Keys.onboarded] ?: false,
             history = p[Keys.history]?.let { runCatching { json.decodeFromString<List<HistoryEntry>>(it) }.getOrNull() }.orEmpty(),
             filters = Filters(
@@ -74,9 +112,19 @@ class Prefs(private val context: Context) {
     suspend fun setTheme(mode: ThemeMode) = context.dataStore.edit { it[Keys.theme] = mode.name }
     suspend fun setOnboarded() = context.dataStore.edit { it[Keys.onboarded] = true }
 
-    suspend fun setApiKey(key: String) = context.dataStore.edit {
+    suspend fun setApiKey(provider: AiProvider, key: String) = context.dataStore.edit {
+        val slot = if (provider == AiProvider.GEMINI) Keys.apiKey else Keys.openRouterKey
         val trimmed = key.trim()
-        if (trimmed.isEmpty()) it.remove(Keys.apiKey) else it[Keys.apiKey] = KeyVault.encrypt(trimmed)
+        if (trimmed.isEmpty()) it.remove(slot) else it[slot] = KeyVault.encrypt(trimmed)
+    }
+
+    suspend fun setTopSize(size: Int) = context.dataStore.edit { it[Keys.topSize] = size }
+    suspend fun setVerifiedOnly(on: Boolean) = context.dataStore.edit { it[Keys.verifiedOnly] = on }
+
+    /** Atomically replaces the saved products with [change] applied to the current ones. */
+    suspend fun updateSaved(change: (Saved) -> Saved) = context.dataStore.edit { p ->
+        val old = p[Keys.saved]?.let { runCatching { json.decodeFromString<Saved>(it) }.getOrNull() } ?: Saved()
+        p[Keys.saved] = json.encodeToString(change(old))
     }
 
     suspend fun setFilters(f: Filters) = context.dataStore.edit {
@@ -86,16 +134,16 @@ class Prefs(private val context: Context) {
     }
 
     /** Puts [query] at the top of the history (no duplicates, newest first, capped). */
-    suspend fun addHistory(query: String, used: Boolean) = context.dataStore.edit { p ->
+    suspend fun addHistory(query: String, used: Boolean, refurbished: Boolean) = context.dataStore.edit { p ->
         val old = p[Keys.history]?.let { runCatching { json.decodeFromString<List<HistoryEntry>>(it) }.getOrNull() }.orEmpty()
-        val entry = HistoryEntry(query.trim(), used, System.currentTimeMillis())
-        val merged = listOf(entry) + old.filterNot { it.query.equals(entry.query, ignoreCase = true) && it.used == used }
+        val entry = HistoryEntry(query.trim(), used, System.currentTimeMillis(), refurbished)
+        val merged = listOf(entry) + old.filterNot { it.query.equals(entry.query, ignoreCase = true) && it.used == used && it.refurbished == refurbished }
         p[Keys.history] = json.encodeToString(merged.take(MAX_HISTORY))
     }
 
     suspend fun removeHistory(entry: HistoryEntry) = context.dataStore.edit { p ->
         val old = p[Keys.history]?.let { runCatching { json.decodeFromString<List<HistoryEntry>>(it) }.getOrNull() }.orEmpty()
-        p[Keys.history] = json.encodeToString(old.filterNot { it.query == entry.query && it.used == entry.used })
+        p[Keys.history] = json.encodeToString(old.filterNot { it.query == entry.query && it.used == entry.used && it.refurbished == entry.refurbished })
     }
 
     suspend fun clearHistory() = context.dataStore.edit { it.remove(Keys.history) }

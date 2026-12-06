@@ -68,10 +68,12 @@ class Http {
         .addNetworkInterceptor(RateLimitInterceptor())
         .build()
 
-    /** Used only for the Gemini API. */
+    /** Used only for the assistant APIs (Gemini, OpenRouter). */
     val apiClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
+        // Some services keep a slow answer alive with padding bytes, which defeats the read timeout.
+        .callTimeout(75, TimeUnit.SECONDS)
         .build()
 
     /** GET a shop page as text. Throws [HttpException] on a non-2xx answer. */

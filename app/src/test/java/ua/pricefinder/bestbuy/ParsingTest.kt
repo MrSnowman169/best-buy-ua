@@ -53,7 +53,7 @@ class ParsingTest {
         override val id = "fake"
         override val name = "Fake"
         override val kind = ua.pricefinder.bestbuy.data.SourceKind.SHOP
-        override suspend fun search(query: String, used: Boolean, env: ua.pricefinder.bestbuy.data.sources.SourceEnv) = emptyList<ua.pricefinder.bestbuy.data.Offer>()
+        override suspend fun search(query: String, used: Boolean, env: ua.pricefinder.bestbuy.data.sources.SourceEnv, refurbished: Boolean) = emptyList<ua.pricefinder.bestbuy.data.Offer>()
     }
 
     private fun usedFlag(title: String) = ua.pricefinder.bestbuy.data.sources.offer(FakeSource, title, "https://x/1", 100.0).used
