@@ -1,0 +1,28 @@
+# Build output
+.gradle/
+build/
+app/build/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Local machine config (SDK path etc.) — never commit
+local.properties
+
+# Signing material and secrets — never commit
+*.jks
+*.keystore
+keystore.properties
+secrets.properties
+*.env
+.env*
+
+# IDE
+.idea/
+*.iml
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+.DS_Store
