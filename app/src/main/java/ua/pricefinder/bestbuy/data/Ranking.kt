@@ -123,6 +123,8 @@ object Ranking {
         /** Tokens mixing letters and digits, e.g. "a6400", "s24". */
         val models: List<String> = all.filter { t -> t.any(Char::isDigit) && t.any(Char::isLetter) }
         val wantsAccessory: Boolean = all.any { isAccessoryWord(it) }
+        /** The product type the query names in words ("сковорода tefal" -> frying pans), if any. */
+        val asked: Category? = Categories.detect(raw)
     }
 
     /**
@@ -210,10 +212,13 @@ object Ranking {
         "зарядн", "зарядк", "заряджа", "адаптер", "переходник", "перехидник", "аккумулятор", "акумулятор",
         "ремешок", "ремешк", "реминец", "реминц", "держател", "тримач", "креплен", "криплен", "подставк", "пидставк",
         "кеис", "бленд", "кришк", "заглушк", "клетк", "клитк", "штатив", "стилус", "защитн", "захисн", "наклеик",
-        "скин", "протектор", "амбушюр", "насадк", "мешок", "мешки", "мишок", "щетк", "щитк",
+        "скин", "протектор", "амбушюр", "амбушур", "насадк", "мешок", "мешки", "мишок", "щетк", "щитк",
         "пулт", "запчаст", "шлеиф", "дисплеи", "екран", "тачскрин", "матриц", "динамик",
         "кнопк", "рамк", "лоток", "брелок", "ремкомплект", "уплотнител", "ущилнювач", "шланг", "колпачок",
         "обложк", "обкладинк", "салфетк", "серветк", "чистящ",
+        // spare parts
+        "редуктор", "статор", "ротор", "якор", "шестерн", "подшипник", "пидшипник", "салник", "манжет", "помпа", "клапан",
+        "амортизатор", "крестовин", "хрестовин", "филтр",
         "case", "cover", "glass", "protector", "charger", "cable", "battery", "strap", "holder", "mount",
         "tripod", "cage", "adapter", "film", "skin", "sleeve", "hydrogel", "popsocket",
     )
@@ -238,7 +243,10 @@ object Ranking {
     /** Short stems that must match a whole word, otherwise they hit too much ("case" in "showcase"). */
     private val WHOLE_WORD_STEMS = setOf("skin", "film", "case", "скло", "скин", "екран", "рамк", "кришк", "кнопк", "стекл")
 
-    private fun isAccessoryWord(token: String): Boolean = ACCESSORY_STEMS.any { stem ->
+    /** "Акумуляторний шуруповерт", "моторна олива": the adjective describes the product, it is not a part. */
+    private val NOT_ACCESSORY_STEMS = listOf("аккумуляторн", "акумуляторн", "моторн", "корпусн", "екранн", "кабелн")
+
+    private fun isAccessoryWord(token: String): Boolean = NOT_ACCESSORY_STEMS.none(token::startsWith) && ACCESSORY_STEMS.any { stem ->
         if (stem in WHOLE_WORD_STEMS) token == stem || (stem.length >= 4 && token.length <= stem.length + 2 && token.startsWith(stem)) else token.startsWith(stem)
     }
 
@@ -271,20 +279,50 @@ object Ranking {
     /** Index of the token that names the searched product, or the title length when there is none. */
     private fun anchorIndex(q: Query, t: List<String>): Int = t.indexOfFirst { isAnchor(q, it) }.let { if (it < 0) t.size else it }
 
+    /** True when the word at [at] is something thrown in with the product: "... + чохол", "чохол у подарунок". */
+    private fun isGift(t: List<String>, title: String, at: Int): Boolean {
+        if (t.any { tok -> GIFT_STEMS.any(tok::startsWith) }) return true
+        val plus = title.indexOf('+')
+        return plus >= 0 && at >= tokens(title.substring(0, plus)).size
+    }
+
     private fun accessoryRightAfterProduct(q: Query, t: List<String>, title: String): Boolean {
         val anchorAt = anchorIndex(q, t)
         if (anchorAt >= t.size) return false
-        if ('+' in title || t.any { tok -> GIFT_STEMS.any(tok::startsWith) }) return false
         var i = anchorAt + 1
         var skipped = 0
         while (i < t.size) {
             val tok = t[i]
-            if (isStrongAccessoryWord(tok)) return true
+            if (isStrongAccessoryWord(tok)) return !isGift(t, title, i)
+            if (tok in WITH_WORDS) return false
             val variant = tok in VARIANT_WORDS || matchesQuery(q, tok)
             if (!variant && (tok.any(Char::isDigit) || ++skipped > 1)) return false
             i++
         }
         return false
+    }
+
+    /** "Сковорода з кришкою": what comes after these is included with the product, not the product. */
+    private val WITH_WORDS = setOf("з", "с", "из", "зи", "со", "with", "и", "та")
+
+    private val NO_HIT = Categories.Hit(Category("", null, "", ""), -1)
+    private val hitCache = java.util.concurrent.ConcurrentHashMap<String, Categories.Hit>()
+
+    /** Product type named in a shop title and where; remembered because the same titles are ranked on every update. */
+    private fun typeOf(title: String): Categories.Hit? =
+        hitCache.getOrPut(title) { Categories.locate(title) ?: NO_HIT }.takeIf { it !== NO_HIT }
+
+    private fun rootId(c: Category): String = c.parentId ?: c.id
+    private fun isKind(c: Category, kind: Category): Boolean = c.id == kind.id || c.parentId == kind.id
+
+    /** "<something> для <kind>": index of the for-word whose next words name [kind], or -1. */
+    private fun madeForAt(t: List<String>, kind: Category): Int {
+        for (i in 1 until t.size - 1) {
+            if (t[i] !in FOR_WORDS) continue
+            val hit = Categories.locate(t.subList(i + 1, minOf(t.size, i + 4)).joinToString(" ")) ?: continue
+            if (hit.at <= 1 && isKind(hit.category, kind)) return i
+        }
+        return -1
     }
 
     /** True for titles like "Плівка для Vivo X300": so plainly an accessory that an AI "it is the product" does not count. */
@@ -303,42 +341,63 @@ object Ranking {
         if (t.any { tok -> JUNK_STEMS.any(tok::startsWith) } && q.all.none { w -> JUNK_STEMS.any(w::startsWith) }) return true
 
         val anchorAt = anchorIndex(q, t)
+        val hit = typeOf(title)
+        // Where the title itself names the kind of product the query asks for ("Сковорода ..." for
+        // "сковорода tefal 28"): whatever follows describes that product.
+        val asked = q.asked
+        val typeAt = if (hit != null && asked != null && rootId(hit.category) == rootId(asked) && !isAccessoryWord(t[hit.at])) hit.at else t.size
 
         // 1. An accessory noun comes before the product name:
         //    "Чохол для iPhone 15", "Захисне скло Samsung S24", "Sony battery NP-FW50 A6400".
-        //    ("iPhone 15 + чохол у подарунок" names the phone first, so it is not flagged.)
-        if (t.take(anchorAt).any(::isAccessoryWord)) return true
+        //    ("iPhone 15 + чохол у подарунок" names the phone first, so it is not flagged,
+        //    and neither is "Сковорода з кришкою Tefal 28".)
+        for (i in 0 until anchorAt) {
+            if (i > typeAt || !isAccessoryWord(t[i])) continue
+            if (i > 0 && t[i - 1] in WITH_WORDS) continue
+            return true
+        }
 
         // 1b. ... or right after it, with nothing but the model variant in between:
         //     "Vivo X300 Pro чехол", "vivo x300 захисне скло на екран".
         if (accessoryRightAfterProduct(q, t, title)) return true
 
+        // 1c. ... or later, when that noun is the only product type the title names:
+        //     "Samsung S24 Ultra/S25 Ultra A56 Військовий UAG чохол".
+        if (hit != null && hit.at > anchorAt && isStrongAccessoryWord(t[hit.at]) && t[hit.at - 1] !in WITH_WORDS && !isGift(t, title, hit.at)) return true
+
         // 2. "<something> для <product>": the title describes a thing made for the product.
         //    "Пилосос для дому" stays a vacuum cleaner because the product precedes "для".
         for (i in 1 until t.size) {
-            if (t[i] !in FOR_WORDS) continue
+            if (t[i] !in FOR_WORDS || typeAt < i) continue
             val reach = if (t[i] in SHORT_REACH_FOR_WORDS) 2 else 5
             val after = t.subList(i + 1, minOf(t.size, i + 1 + reach))
             if (after.any { matchesQuery(q, it) } && t.subList(0, i).none { isAnchor(q, it) }) return true
         }
+        //    The same when the brand comes first: "Bosch клапан для пральної машини".
+        if (asked != null && madeForAt(t, asked).let { it >= 0 && typeAt > it }) return true
 
         // 3. Compatibility lists: "... Sony A6000 A6300 A6400 A6500" is not a camera.
         for (m in q.models) {
-            val prefix = m.takeWhile(Char::isLetter)
-            val digits = m.length - prefix.length
-            val siblings = t.filter { tok ->
-                tok.length == m.length && tok.startsWith(prefix) && tok.drop(prefix.length).let { d -> d.length == digits && d.all(Char::isDigit) }
-            }.toSet()
-            if (siblings.size >= 3) return true
+            val shape = modelShape(m)
+            if (t.filter { modelShape(it) == shape }.toSet().size >= 3) return true
         }
         // 4. One listing for every size or model at once ("Телевизор 22 24 32 43 50 55 дюймов"):
         //    the price shown belongs to the smallest one, not to what was searched for.
+        //    The numbers have to stand in a row: "5 ... 8 ГБ ... до 4.3 ГГц" is a specification.
         for (n in q.numbers) {
-            val others = t.filter { it != n && it.length == n.length && it.all(Char::isDigit) }.toSet()
-            if (n in t && others.size >= 3) return true
+            val at = t.indexOf(n)
+            if (at < 0) continue
+            var from = at
+            var to = at
+            while (from > 0 && t[from - 1].all(Char::isDigit)) from--
+            while (to < t.size - 1 && t[to + 1].all(Char::isDigit)) to++
+            if (t.subList(from, to + 1).filter { it != n }.toSet().size >= 3) return true
         }
         return false
     }
+
+    /** "a6400" -> "a9999", "3a" -> "9a": models of one line look alike. */
+    private fun modelShape(tok: String): String = buildString { for (ch in tok) append(if (ch.isDigit()) '9' else ch) }
 
     // ---------- pipeline ----------
 
@@ -362,44 +421,59 @@ object Ranking {
         val relevant = scored.filter { it.relevance >= MIN_RELEVANCE }
         val real = relevant.count { !it.accessory }
         if (relevant.isNotEmpty() && real < 3 && real < relevant.size * 0.15) {
-            return scored.map { if (aiVerdict[it.url] == false) it else it.copy(accessory = false) }
+            // ... except where the wording leaves no doubt: a case is a case even if no phone was found.
+            return scored.map { if (aiVerdict[it.url] == false) it else it.copy(accessory = it.accessory && isObviousAccessory(q, it.title)) }
         }
-        return priceFloor(dominantType(q, query, scored, aiVerdict), aiVerdict)
+        return priceFloor(dominantType(q, scored, aiVerdict), aiVerdict)
     }
 
     private const val DOMINANT_MIN_TITLES = 4
     private const val DOMINANT_SHARE = 0.6
-
-    private fun rootId(c: Category): String = c.parentId ?: c.id
+    /** Another type is treated as a stray only while it is this rare; "Годинник Garmin" next to "Смарт-годинник Garmin" is not. */
+    private const val STRAY_SHARE = 0.1
 
     /**
      * When the relevant offers are clearly one kind of thing (most "vivo x300" hits are smartphones),
      * an offer of another kind that merely carries the same model code is not what was searched for:
-     *  - another catalogue section named before the model ("Драбина ... X300") -> not relevant at all;
+     *  - another catalogue section named before the model ("Драбина ... X300") -> not relevant at all,
+     *    as long as such offers are rare strays and not a second reading of the query;
      *  - a neighbouring category of the same section ("Навушники Vivo ...") -> accessory;
      *  - a title of unknown kind that also lacks part of the query -> accessory.
      * A type word after the product name ("... топовий процесор") is a description and is left alone.
      * Nothing happens when the query itself names a different kind of product.
      */
-    private fun dominantType(q: Query, query: String, scored: List<Offer>, aiVerdict: Map<String, Boolean>): List<Offer> {
-        val hits = scored.filter { it.relevance >= MIN_RELEVANCE && !it.accessory }.mapNotNull { Categories.locate(it.title)?.category }
+    private fun dominantType(q: Query, scored: List<Offer>, aiVerdict: Map<String, Boolean>): List<Offer> {
+        val hits = scored.filter { it.relevance >= MIN_RELEVANCE && !it.accessory }.mapNotNull { typeOf(it.title)?.category }
         if (hits.size < DOMINANT_MIN_TITLES) return scored
         val need = maxOf(DOMINANT_MIN_TITLES.toDouble(), hits.size * DOMINANT_SHARE)
         val (root, rootCount) = hits.groupingBy(::rootId).eachCount().maxByOrNull { it.value } ?: return scored
         if (rootCount < need) return scored
-        val leaf = hits.filter { it.parentId != null }.groupingBy { it.id }.eachCount().maxByOrNull { it.value }
+        val leafId = hits.filter { it.parentId != null }.groupingBy { it.id }.eachCount().maxByOrNull { it.value }
             ?.takeIf { it.value >= need }?.key
-        val asked = Categories.detect(query)
-        if (asked != null && (rootId(asked) != root || (leaf != null && asked.parentId != null && asked.id != leaf))) return scored
+        val leaf = Categories.byId(leafId)
+        val asked = q.asked
+        if (asked != null && (rootId(asked) != root || (leaf != null && asked.parentId != null && asked.id != leaf.id))) return scored
+
+        val byRoot = hits.groupingBy(::rootId).eachCount()
+        val byLeaf = hits.groupingBy { it.id }.eachCount()
+        val strayMax = maxOf(1.0, hits.size * STRAY_SHARE)
+        fun stray(count: Int?): Boolean = (count ?: 0) <= strayMax
 
         return scored.map { o ->
-            if (o.relevance < MIN_RELEVANCE || aiVerdict[o.url] == true) return@map o
-            val hit = Categories.locate(o.title)
+            // What the wording already marked as an accessory stays one: it is still shown when accessories are.
+            if (o.relevance < MIN_RELEVANCE || o.accessory || aiVerdict[o.url] == true) return@map o
+            val t = tokens(o.title)
+            val hit = typeOf(o.title)
+            val anchorAt = anchorIndex(q, t)
+            // Brand lines ("redmi", "galaxy") only hint at a type; a word like "драбина" names it.
+            val named = hit != null && hit.at < anchorAt && t[hit.at].none { it in 'a'..'z' }
             when {
-                hit == null -> if (!o.accessory && o.relevance < 0.75f && q.models.isNotEmpty()) o.copy(accessory = true) else o
-                hit.at >= anchorIndex(q, tokens(o.title)) -> o
-                rootId(hit.category) != root -> o.copy(relevance = 0f, accessory = true)
-                leaf != null && hit.category.parentId != null && hit.category.id != leaf -> o.copy(accessory = true)
+                named && rootId(hit!!.category) != root ->
+                    if (stray(byRoot[rootId(hit.category)])) o.copy(relevance = 0f, accessory = true) else o
+                named && leaf != null && hit!!.category.parentId != null && hit.category.id != leaf.id ->
+                    if (stray(byLeaf[hit.category.id])) o.copy(accessory = true) else o
+                leaf != null && madeForAt(t, leaf).let { it >= 0 && (hit == null || hit.at > it || !isKind(hit.category, leaf)) } -> o.copy(accessory = true)
+                hit == null && o.relevance <= MIN_RELEVANCE && q.models.isNotEmpty() -> o.copy(accessory = true)
                 else -> o
             }
         }

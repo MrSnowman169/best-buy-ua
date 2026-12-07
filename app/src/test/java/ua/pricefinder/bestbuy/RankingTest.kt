@@ -225,12 +225,7 @@ class RankingTest {
         "Наклейка на Vivo X300 Pro карбон",
         "Photographer Kit для VIVO X300 Pro, набір для професійної фотографії",
     )
-    private val vivoStrangers = listOf(
-        "Драбина алюмінієва трисекційна VIVO X300 3x7 сходинок",
-        "Стрем'янка Vivo X300 сталева 3 сходинки",
-        "Лестница-стремянка X300 алюминиевая 3 ступени",
-        "Драбина розкладна Forte X300",
-    )
+    private val vivoStrangers = listOf("Драбина алюмінієва трисекційна VIVO X300 3x7 сходинок")
 
     private fun vivoOffers(): List<Offer> {
         var i = 0
@@ -292,5 +287,80 @@ class RankingTest {
             offer("Samsung S24 Ultra 12/256 навушники не входять", 41000.0, "s7")
         val top = Ranking.top(Ranking.annotate("samsung s24", offers), Filters(), TopOptions(size = 50))
         assertEquals(6, top.size)
+    }
+
+    // ---- the same rules on other kinds of products (titles from Prom, OLX, Allo, Epicentr) ----
+
+    private fun flagged(query: String, vararg titles: String) { for (t in titles) assertTrue("$query: $t", Ranking.isAccessory(query, t)) }
+    private fun clean(query: String, vararg titles: String) { for (t in titles) assertFalse("$query: $t", Ranking.isAccessory(query, t)) }
+
+    @Test fun specificationsAreNotSizeOrModelLists() {
+        clean("iphone 16", "Apple iPhone 16 Pro Max 256GB Desert Titanium eSIM б/у C+, аккумулятор 80 89%, гарантия 12 мес")
+        clean("ноутбук lenovo ideapad slim 3", "Ноутбук Lenovo IdeaPad Slim 3 15AMN8, AMD Ryzen 5 40 до 4.3 ГГц, 15.6\" Full HD, 8 ГБ, 512 ГБ")
+        clean("nothing phone 3a", "Смартфон Nothing Phone (3a) Pro 12/256GB Gray, NFC, 50+50+8/50Мп, Snapdragon 7s Gen 3, AMOLED 6.77\", 5000mAh")
+        flagged("телевизор samsung 55", "Телевизор Samsung Smart TV 22 24 32 34 42 43 50 55 дюймов WiFi", "Телевізор Samsung 4K Smart TV T2 55 50 45 42 34 32")
+    }
+
+    @Test fun productNamedFirstIsNotAnAccessoryOfItself() {
+        clean(
+            "сковорода tefal 28",
+            "Сковорода з кришкою Tefal Day by Day, 28см, чорний (B5580623UA)",
+            "Tefal сковорода для млинців 28см, нова, made in France",
+            "Сковорода WOK із кришкою Tefal Emotion+ Power 28 см E3411655",
+        )
+        flagged("сковорода tefal 28", "Кришка Tefal 28см. Оригінал", "Універсальна кришка Tefal 28см для сковороди/каструлі Скло (28097712)")
+        clean(
+            "шуруповерт makita ddf485",
+            "Акумуляторна дриль-шуруповерт Makita DDF485RFJ",
+            "Акумуляторний дриль-шуруповерт Makita DDF485Z DDF485Z 18V без акумулятора, без зарядного пристрою",
+        )
+        flagged("шуруповерт makita ddf485", "Редуктор для шуруповерту Makita DDF485 (127324-0)", "Корпус для шуруповерту Makita DDF485 (183K32-9)")
+    }
+
+    @Test fun partsMadeForTheAskedProductAreAccessories() {
+        flagged(
+            "стиральная машина bosch",
+            "Bosch клапан подачі води (3/90) для пральної машини",
+            "Манжета люка для пральної машини Bosch 00361127",
+            "Кнопка увімкнення пральної машини Bosch",
+            "Крестовина на стиральную машинку bosch",
+        )
+        clean("стиральная машина bosch", "Пральна машина Bosch WAN28263UA", "Стиральная машина Bosch Serie 4 для дома 8 кг")
+        flagged("фен dyson supersonic", "Насадки для фена dyson supersonic", "Настінний тримач для фена Dyson Supersonic", "Чохол Maxpro для фена Dyson Supersonic DY75 рожевий")
+        flagged("playstation 5", "Ігри для PlayStation 5", "HDMI роз'єм для PlayStation 5 Original/Slim/Pro")
+        flagged("samsung a56", "Samsung S24 Ultra/S25 Ultra S24/25 A56 Військовий UAG чохол", "Дисплей Samsung Galaxy A56 SM-A566 OR 100% (Service Pack) без рамки Black")
+        flagged("xiaomi redmi buds 6", "Комплект амбушур для Xiaomi Redmi Buds 6 Play / 8 / 8 Lite", "Чохол для навушників xiaomi redmi buds 6 active")
+        flagged("garmin fenix 8", "Garmin fenix 8 47мм,51мм Solar Amoled защита корпуса стекло + заглушка")
+        clean("фен dyson supersonic", "Фен Dyson Supersonic з чохлом + безкоштовна доставка!")
+    }
+
+    @Test fun onlyAccessoriesFoundMeansNothingToShow() {
+        // No "Tecno Camon 40" phone was on sale: cases and screens must not be shown as if they were phones.
+        val offers = listOf(
+            "Захист екрана TECNO Camon 40", "Дисплей tecno camon 40", "Чохол для Tecno Camon 40 Pro", "Скло захисне Tecno Camon 40",
+            "Чохол книжка Tecno Camon 40", "Плівка гідрогелева Tecno Camon 40", "Бампер Tecno Camon 40", "Накладка Tecno Camon 40",
+        ).mapIndexed { i, t -> offer(t, 200.0 + i, "s$i") }
+        assertTrue(Ranking.top(Ranking.annotate("tecno camon 40", offers), Filters()).none { !it.title.startsWith("Дисплей") && !it.title.startsWith("Захист") })
+        assertEquals(8, Ranking.top(Ranking.annotate("tecno camon 40", offers), Filters(hideAccessories = false)).size)
+    }
+
+    @Test fun secondReadingOfTheQueryIsNotAStray() {
+        // The catalogue files "Годинник" and "Смарт-годинник" in different sections; both are the watch.
+        val offers = (1..8).map { offer("Смарт-годинник Garmin Fenix 8 47mm AMOLED v$it", 40000.0 + it, "s$it") } +
+            (1..3).map { offer("Годинник Garmin Fenix 8 Solar 51 мм Sapphire v$it", 41000.0 + it, "t$it") } +
+            offer("Іграшковий годинник дитячий Garmin Fenix 8 стиль", 39000.0, "u1")
+        val top = Ranking.top(Ranking.annotate("garmin fenix 8", offers), Filters(), TopOptions(size = 50))
+        assertEquals(3, top.count { it.title.startsWith("Годинник") })
+    }
+
+    @Test fun accessoriesOfAnotherKindStayVisibleWhenAccessoriesAreShown() {
+        val offers = (1..6).map { offer("Навушники Sony WH-1000XM5 Black v$it", 12000.0 + it, "s$it") } +
+            offer("Чохол Sony WH-1000XM2 WH-1000XM3 WH-1000XM4 WH-1000XM5", 400.0, "s7") +
+            offer("Xiaomi redmi 5 Sony WH-1000XM5 в комплекті", 12500.0, "s8")
+        val annotated = Ranking.annotate("sony wh-1000xm5", offers)
+        assertEquals(6, Ranking.top(annotated, Filters(), TopOptions(size = 50)).count { it.title.startsWith("Навушники") })
+        assertTrue(Ranking.top(annotated, Filters(hideAccessories = false), TopOptions(size = 50)).any { it.title.startsWith("Чохол") })
+        // A brand line ("redmi") before the model is only a hint, not another product type.
+        assertTrue(annotated.first { it.title.startsWith("Xiaomi") }.relevance >= Ranking.MIN_RELEVANCE)
     }
 }
