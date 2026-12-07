@@ -198,4 +198,26 @@ class CategoriesTest {
         assertTrue(Categories.search("щщщщщщ").isEmpty())
         assertNotNull(Categories.search("тв").firstOrNull())
     }
+
+    @Test fun phoneFilmsGlassAndLaddersAreRecognised() {
+        fun id(s: String) = Categories.classify(s)?.id
+        assertEquals("phone-cases", id("Гідрогелева плівка Hydrogel Film для Vivo X300 FE, Матова"))
+        assertEquals("phone-cases", id("Антишпигун плівка Kit Cut на екран Vivo X300, ANTI-SPY (160 мкм)"))
+        assertEquals("phone-cases", id("Защитное стекло Super D на Vivo X300"))
+        assertEquals("phone-cases", id("Tempered Glass 9H Samsung S24"))
+        assertEquals("ladders", id("Драбина алюмінієва трисекційна VIVO X300 3x7 сходинок"))
+        assertEquals("ladders", id("Стрем'янка сталева 3 сходинки"))
+    }
+
+    @Test fun wordsAfterNaAreNotTheProduct() {
+        // "на iPhone" says what the sticker is for; it is not a phone.
+        assertNull(Categories.classify("Наклейка на iPhone 15 карбон"))
+        assertEquals("smartphones", Categories.classify("Смартфон Vivo X300 на 512 ГБ")?.id)
+    }
+
+    @Test fun typeWordDeepInTheTitleIsDescription() {
+        assertNull(Categories.classify("ТОП!!! VIVO X300Pro, 12/256Гб BLACK, ТОП Флагман, кращий камерофон, Dimensity 9500, топовий процесор"))
+        assertEquals("pc-components", Categories.classify("Процесор Intel Core i5-12400F")?.id)
+        assertEquals(2, Categories.locate("Vivo x300 чехол")?.at)
+    }
 }

@@ -43,7 +43,9 @@ object Categories {
             "стационарн телефон, проводн телефон, дротов телефон, радиотелефон, ip телефон, dect")
         leaf("phone-cases", "Чехлы и защитные стёкла", "Чохли та захисне скло",
             "чехол, чехл, чохол, чохл, бампер, накладк, защитн стекл, захисн скл, защитн пленк, захисн пливк, гидрогелев пленк, " +
-                "гидрогелев пливк, стекло., скло., case, cover, чехол книжк, чохол книжк")
+                "гидрогелев пливк, гидрогел, hydrogel, hydrogel film, tempered glass, screen protector, бронепленк, бронепливк, " +
+                "антишпион, антишпигун, пленк на екран, пливк на екран, пленк на телефон, пливк на телефон, пленк на камер, пливк на камер, " +
+                "стекло., скло., case, cover, чехол книжк, чохол книжк, попсокет, popsocket")
         leaf("chargers-cables", "Зарядные устройства и кабели", "Зарядні пристрої та кабелі",
             "зарядн устройств, зарядн пристр, зарядк, зарядн, сетев зарядн, мережев зарядн, беспроводн зарядк, бездротов зарядк, " +
                 "кабель., кабел, шнур., переходник, перехидник, charger, cable, usb кабел, type c кабел, lightning кабел, magsafe")
@@ -226,7 +228,7 @@ object Categories {
         // ---------- Инструменты ----------
         root("tools", "Инструменты", "Інструменти")
         leaf("drills", "Дрели и шуруповёрты", "Дрилі та шуруповерти",
-            "дрель., дрел, дриль., дрил, шуруповерт, гайковерт, аккумуляторн дрел, акумуляторн дрил")
+            "шурупокрут, дрель., дрел, дриль., дрил, шуруповерт, гайковерт, аккумуляторн дрел, акумуляторн дрил")
         leaf("rotary-hammers", "Перфораторы", "Перфоратори", "перфоратор, отбойн молоток, видбийн молоток")
         leaf("grinders", "Болгарки и шлифмашины", "Болгарки та шліфмашини",
             "болгарк, шлифмашин, шлифовальн машин, шлифувальн машин, ушм., кшм., гравер")
@@ -403,13 +405,19 @@ object Categories {
         return true
     }
 
-    private val FOR_WORDS = setOf("для", "for", "под", "пид", "до", "к")
+    private val FOR_WORDS = setOf("для", "for", "под", "пид", "до", "к", "на")
+
+    /** A recognised category and the index of the title word where its trigger starts. */
+    class Hit(val category: Category, val at: Int)
 
     /**
      * The earliest trigger in the text wins; at the same position the longest phrase wins.
      * Words after "для"/"for" describe what the item is *for*, so they never start a match.
      */
-    private fun recognise(text: String): Category? {
+    private fun recognise(text: String): Category? = locate(text)?.category
+
+    /** Like [classify], and also says where in the text the product type is named. */
+    fun locate(text: String): Hit? {
         val tokens = Ranking.tokens(text)
         if (tokens.isEmpty()) return null
         val forAt = tokens.indexOfFirst { it in FOR_WORDS }
@@ -419,7 +427,7 @@ object Categories {
             for (t in triggers) {
                 if ((best == null || t.weight > best.weight) && startsAt(t, tokens, i)) best = t
             }
-            if (best != null) return best.category
+            if (best != null) return Hit(best.category, i)
         }
         return null
     }
@@ -428,7 +436,13 @@ object Categories {
     fun detect(query: String): Category? = recognise(query)
 
     /** What kind of product a shop title is, or null when unsure. */
-    fun classify(title: String): Category? = recognise(title)
+    fun classify(title: String): Category? = locate(title)?.takeIf { it.at <= LAST_TYPE_WORD }?.category
+
+    /**
+     * Shops name the product type in the first words of a title; a type word far into it
+     * ("... Dimensity 9500, топовий процесор") is part of the description.
+     */
+    private const val LAST_TYPE_WORD = 8
 
     /** True when the title is [selected] or one of its children, or cannot be classified at all. */
     fun matches(selected: Category, title: String): Boolean {
