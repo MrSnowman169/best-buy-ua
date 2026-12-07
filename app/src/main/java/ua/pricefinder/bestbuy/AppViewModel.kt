@@ -22,6 +22,7 @@ import ua.pricefinder.bestbuy.data.Categories
 import ua.pricefinder.bestbuy.data.Category
 import ua.pricefinder.bestbuy.data.ChatMessage
 import ua.pricefinder.bestbuy.data.CompareInput
+import ua.pricefinder.bestbuy.data.CompareTable
 import ua.pricefinder.bestbuy.data.Comparison
 import ua.pricefinder.bestbuy.data.Condition
 import ua.pricefinder.bestbuy.data.Filters
@@ -29,6 +30,8 @@ import ua.pricefinder.bestbuy.data.HistoryEntry
 import ua.pricefinder.bestbuy.data.Lang
 import ua.pricefinder.bestbuy.data.Offer
 import ua.pricefinder.bestbuy.data.ProductFacts
+import ua.pricefinder.bestbuy.data.SpecSheet
+import ua.pricefinder.bestbuy.data.SpecSheets
 import ua.pricefinder.bestbuy.data.Ranking
 import ua.pricefinder.bestbuy.data.Saved
 import ua.pricefinder.bestbuy.data.SavedFolder
@@ -89,8 +92,10 @@ data class CompareUi(
     val result: Comparison? = null,
     val provider: AiProvider? = null,
     val error: AiException.Kind? = null,
-    /** For how many of the products the shop page's specifications could be read. */
+    /** For how many of the products specifications could be read (a catalogue sheet or the shop's page). */
     val pagesRead: Int = 0,
+    /** The table is there but the assistant's conclusion is not: why. */
+    val verdictError: AiException.Kind? = null,
 )
 
 /** Outcome of "sort into folders", shown once under the folder row. */
@@ -437,22 +442,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _compare.update { CompareUi() }
     }
 
-    /** Reads each product's shop page for its specifications, then asks the assistant for a short table. */
+    /**
+     * Finds every product's full specification sheet on one catalogue site and builds the table
+     * from those; the assistant only draws the conclusion. Without a common site the assistant
+     * fills the table from whatever could be read (sheets, else the shops' own pages).
+     */
     fun runCompare(lang: Lang) {
         val items = _compare.value.items
         if (items.size < 2 || _compare.value.state == CompareState.LOADING) return
         val keys = keys
         compareJob?.cancel()
-        _compare.update { it.copy(state = CompareState.LOADING, result = null, error = null) }
+        _compare.update { it.copy(state = CompareState.LOADING, result = null, error = null, verdictError = null) }
         compareJob = viewModelScope.launch {
-            val facts = coroutineScope { items.map { async { ProductFacts.fetch(it.url, di.http) } }.awaitAll() }
+            val sheets = SpecSheets.fetchAll(items.map { it.title }, di.http)
+            if (BuildConfig.DEBUG) sheets.forEachIndexed { i, sh -> Log.d(TAG, "compare sheet ${i + 1}: ${sh?.source} | ${sh?.productName} | ${sh?.specs?.size ?: 0} rows") }
+            val found = sheets.filterNotNull()
+            if (found.size == items.size && found.map { it.source }.distinct().size == 1) {
+                compareSheets(lang, keys, items, found)
+                return@launch
+            }
+
+            val facts = coroutineScope {
+                items.mapIndexed { i, p -> async { sheets[i]?.asText() ?: ProductFacts.fetch(p.url, di.http) } }.awaitAll()
+            }
             val pagesRead = facts.count { it != null }
             if (BuildConfig.DEBUG) facts.forEachIndexed { i, f -> Log.d(TAG, "compare facts ${i + 1}: ${f?.length ?: 0} chars | ${f?.take(160)?.replace('\n', ';')}") }
             if (!keys.any) {
                 _compare.update { it.copy(state = CompareState.FAILED, error = AiException.Kind.BAD_KEY, pagesRead = pagesRead) }
                 return@launch
             }
-            val inputs = items.mapIndexed { i, p -> CompareInput(p.title, p.price, p.sourceName, p.condition, facts[i]) }
+            val inputs = items.mapIndexed { i, p -> CompareInput(p.title, p.price, p.sourceName, p.condition, facts[i], sheets[i]?.productName) }
             try {
                 val answer = di.ai.compare(keys, lang, inputs)
                 _compare.update {
@@ -467,6 +486,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (BuildConfig.DEBUG) Log.d(TAG, "compare failed: ${e.kind} ${e.message}")
                 _compare.update { it.copy(state = CompareState.FAILED, error = e.kind, pagesRead = pagesRead) }
             }
+        }
+    }
+
+    /** The table is ready without the assistant; its conclusion is added when a key is set and the call works. */
+    private suspend fun compareSheets(lang: Lang, keys: AiKeys, items: List<SavedItem>, sheets: List<SpecSheet>) {
+        val source = sheets.first().source
+        val rows = CompareTable.build(sheets)
+        val table = Comparison(rows, summary = "", important = CompareTable.defaultImportant(rows), sheetSource = source)
+        fun show(result: Comparison, provider: AiProvider?, error: AiException.Kind?) = _compare.update {
+            it.copy(state = CompareState.DONE, result = result, provider = provider, pagesRead = items.size, verdictError = error)
+        }
+        if (!keys.any) return show(table, null, AiException.Kind.BAD_KEY)
+        val inputs = items.mapIndexed { i, p -> CompareInput(p.title, p.price, p.sourceName, p.condition, null, sheets[i].productName) }
+        try {
+            val answer = di.ai.verdict(keys, lang, inputs, rows, source) ?: return show(table, null, AiException.Kind.OTHER)
+            val v = answer.value
+            show(table.copy(summary = v.summary, important = v.important.ifEmpty { table.important }, pros = v.pros, cons = v.cons), answer.provider, null)
+            if (BuildConfig.DEBUG) {
+                Log.d(TAG, "COMPARE via ${answer.provider} on $source: ${rows.size} rows, important ${v.important}")
+                Log.d(TAG, "COMPARE pros ${v.pros} cons ${v.cons}")
+                Log.d(TAG, "COMPARE summary: ${v.summary}")
+            }
+        } catch (e: AiException) {
+            if (BuildConfig.DEBUG) Log.d(TAG, "compare verdict failed: ${e.kind} ${e.message}")
+            show(table, null, e.kind)
         }
     }
 
