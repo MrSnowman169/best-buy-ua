@@ -404,8 +404,8 @@ private fun FilterChips(filters: Filters, onFilters: (Filters) -> Unit) {
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Chip(s.sortPrice, filters.sort == SortMode.PRICE) { onFilters(filters.copy(sort = SortMode.PRICE)) }
-        Chip(s.sortReviews, filters.sort == SortMode.SELLER_REVIEWS) { onFilters(filters.copy(sort = SortMode.SELLER_REVIEWS)) }
+        Chip(s.sortPrice, filters.sort.byPrice) { onFilters(filters.copy(sort = filters.sort.togglePrice())) }
+        Chip(s.sortReviews, filters.sort.byReviews) { onFilters(filters.copy(sort = filters.sort.toggleReviews())) }
         Chip(s.noAccessories, filters.hideAccessories) { onFilters(filters.copy(hideAccessories = !filters.hideAccessories)) }
         Chip(s.inStockOnly, filters.hideOutOfStock) { onFilters(filters.copy(hideOutOfStock = !filters.hideOutOfStock)) }
     }

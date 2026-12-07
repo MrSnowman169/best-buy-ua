@@ -560,6 +560,9 @@ object Ranking {
         }
     }
 
+    /** A seller counts as well reviewed from this smoothed score: 4.5 from 20 reviews passes, 5.0 from 3 does not. */
+    const val GOOD_REVIEW_SCORE = 4.0
+
     /** Bayesian-smoothed rating so that "5.0 from 1 review" does not beat "4.8 from 900". */
     fun reviewScore(o: Offer): Double {
         val rating = o.rating?.toDouble() ?: return if ((o.reviews ?: 0) > 0) 3.0 else -1.0
@@ -604,12 +607,20 @@ object Ranking {
         }
         if (filters.hideOutOfStock) pool = pool.filter { it.inStock }
 
+        val byPrice = compareBy<Offer> { !it.inStock }.thenBy { it.price }
+        val byReviews = compareBy<Offer> { !it.inStock }.thenByDescending { reviewScore(it) }.thenBy { it.price }
+        // Both at once: the cheapest among sellers people rate well. Without any such seller
+        // the best-rated come first, which is the closest thing to it.
+        val trusted = if (filters.sort == SortMode.PRICE_AND_REVIEWS) pool.filter { reviewScore(it) >= GOOD_REVIEW_SCORE } else emptyList()
+        if (trusted.isNotEmpty()) pool = trusted
         val comparator: Comparator<Offer> = when (filters.sort) {
-            SortMode.PRICE -> compareBy<Offer> { !it.inStock }.thenBy { it.price }
-            SortMode.SELLER_REVIEWS -> compareBy<Offer> { !it.inStock }.thenByDescending { reviewScore(it) }.thenBy { it.price }
+            SortMode.PRICE -> byPrice
+            SortMode.SELLER_REVIEWS -> byReviews
+            SortMode.PRICE_AND_REVIEWS -> if (trusted.isNotEmpty()) byPrice else byReviews
         }
         val size = options.size.coerceIn(TOP_SIZE, MAX_TOP_SIZE)
-        val limit = perSourceLimit(size)
+        // Few sites publish seller ratings, so the per-site cap would leave only a handful of offers.
+        val limit = if (trusted.isNotEmpty()) size else perSourceLimit(size)
         val perSource = HashMap<String, Int>()
         val result = ArrayList<Offer>(size)
         for (o in pool.sortedWith(comparator)) {

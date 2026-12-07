@@ -431,4 +431,19 @@ class RankingTest {
         assertTrue(Ranking.relevance("iphone 17 pro max", "Apple iPhone 17 Pro Max 256Gb") >= 1f)
         assertEquals(0f, Ranking.relevance("iphone 17 pro max", "Apple iPhone 17 Pro 256Gb"))
     }
+
+    @Test
+    fun `cheapest among well reviewed sellers`() {
+        fun o(i: Int, price: Double, rating: Float?, reviews: Int?) =
+            Offer(sourceId = "s$i", sourceName = "s", title = "Sony A6400 Body v$i", price = price, url = "u$i", rating = rating, reviews = reviews)
+        val offers = listOf(o(1, 100.0, null, null), o(2, 110.0, 5f, 2), o(3, 120.0, 4.6f, 300), o(4, 115.0, 4.8f, 50), o(5, 105.0, 3.0f, 200))
+        val annotated = Ranking.annotate("sony a6400", offers)
+        assertEquals(listOf("u4", "u3"), Ranking.top(annotated, Filters(sort = SortMode.PRICE_AND_REVIEWS), TopOptions()).map { it.url })
+        assertEquals("u1", Ranking.top(annotated, Filters(sort = SortMode.PRICE), TopOptions()).first().url)
+        // Nobody is well reviewed: nothing is hidden.
+        assertEquals(2, Ranking.top(Ranking.annotate("sony a6400", offers.take(2)), Filters(sort = SortMode.PRICE_AND_REVIEWS), TopOptions()).size)
+        assertEquals(SortMode.PRICE_AND_REVIEWS, SortMode.PRICE.toggleReviews())
+        assertEquals(SortMode.SELLER_REVIEWS, SortMode.PRICE_AND_REVIEWS.togglePrice())
+        assertEquals(SortMode.PRICE, SortMode.PRICE.togglePrice())
+    }
 }

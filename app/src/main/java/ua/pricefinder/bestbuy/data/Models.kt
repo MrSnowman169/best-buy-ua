@@ -41,7 +41,17 @@ data class Offer(
     val used: Boolean get() = condition != Condition.NEW
 }
 
-enum class SortMode { PRICE, SELLER_REVIEWS }
+/** [PRICE_AND_REVIEWS]: only sellers with good reviews, cheapest first. */
+enum class SortMode {
+    PRICE, SELLER_REVIEWS, PRICE_AND_REVIEWS;
+
+    val byPrice get() = this != SELLER_REVIEWS
+    val byReviews get() = this != PRICE
+
+    /** The two sort chips work as switches; one of them always stays on. */
+    fun togglePrice() = when (this) { PRICE -> PRICE; SELLER_REVIEWS -> PRICE_AND_REVIEWS; PRICE_AND_REVIEWS -> SELLER_REVIEWS }
+    fun toggleReviews() = when (this) { SELLER_REVIEWS -> SELLER_REVIEWS; PRICE -> PRICE_AND_REVIEWS; PRICE_AND_REVIEWS -> PRICE }
+}
 
 data class Filters(
     val sort: SortMode = SortMode.PRICE,
