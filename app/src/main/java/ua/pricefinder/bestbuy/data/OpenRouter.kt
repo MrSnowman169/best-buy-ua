@@ -3,6 +3,7 @@ package ua.pricefinder.bestbuy.data
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -18,7 +19,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
  * OpenRouter (the user's own key): the fallback assistant for when Gemini is out of quota or
- * unavailable. Uses OpenRouter's router of free models, so no credits are needed.
+ * unavailable. Uses free models only, so no credits are needed.
  */
 class OpenRouter(private val client: OkHttpClient) : AiBackend {
 
@@ -53,7 +54,7 @@ class OpenRouter(private val client: OkHttpClient) : AiBackend {
         var reply = post(apiKey, body(model, system, messages, temperature))
         if (reply.code == 404 || (reply.code == 400 && reply.text.contains("model", ignoreCase = true))) {
             // The router id changed: fall back to any model the catalogue marks as free.
-            model = firstFreeModel() ?: throw error(reply.code, reply.text)
+            model = if (model == DEFAULT_MODEL) ROUTER else firstFreeModel() ?: throw error(reply.code, reply.text)
             reply = post(apiKey, body(model, system, messages, temperature))
         }
         if (reply.code !in 200..299) throw error(reply.code, reply.text)
@@ -70,7 +71,8 @@ class OpenRouter(private val client: OkHttpClient) : AiBackend {
     }
 
     private fun body(model: String, system: String?, messages: List<ChatMessage>, temperature: Double): JsonElement = buildJsonObject {
-        put("model", model)
+        // A fixed model answers consistently; the others take over only when it is busy or withdrawn.
+        if (model == DEFAULT_MODEL) putJsonArray("models") { MODELS.forEach { add(JsonPrimitive(it)) } } else put("model", model)
         put("temperature", temperature)
         putJsonArray("messages") {
             if (system != null) add(buildJsonObject { put("role", "system"); put("content", system) })
@@ -113,7 +115,11 @@ class OpenRouter(private val client: OkHttpClient) : AiBackend {
     companion object {
         const val KEY_PAGE = "https://openrouter.ai/settings/keys"
         private const val BASE = "https://openrouter.ai/api/v1"
-        private const val DEFAULT_MODEL = "openrouter/free"
+        private const val ROUTER = "openrouter/free"
+
+        /** Free models, best first: a general multilingual model, a larger one, then OpenRouter's own pick. */
+        private val MODELS = listOf("google/gemma-4-31b-it:free", "nvidia/nemotron-3-ultra-550b-a55b:free", ROUTER)
+        private val DEFAULT_MODEL = MODELS.first()
         private const val ATTEMPTS = 3
     }
 }
