@@ -121,6 +121,8 @@ object Ranking {
         val numbers: List<String> = all.flatMap { t -> DIGITS.findAll(t).map { it.value }.toList() }
         /** Numbers typed on their own ("15" in "iphone 15"), as opposed to inside a model like "a6400". */
         val bareNumbers: List<String> = all.filter { t -> t.all(Char::isDigit) }
+        /** A bare number with the query word right before it: ("legion", "5"). */
+        val anchored: List<Pair<String, String>> = all.zipWithNext().filter { (w, n) -> n.all(Char::isDigit) && w.none(Char::isDigit) && w.length >= 3 }
         /** Letter-only words of 2+ chars. */
         val words: List<String> = all.filter { t -> t.none(Char::isDigit) && t.length >= 2 }
         /** Tokens mixing letters and digits, e.g. "a6400", "s24". */
@@ -146,6 +148,7 @@ object Ranking {
         // or be glued to a word from the query ("iphone15", "rtx4070").
         val allowedPrefixes = q.words.flatMap(::alternatives).toSet()
         if (q.bareNumbers.any { n -> !bareNumberPresent(n, titleTokens, allowedPrefixes) }) return 0f
+        if (q.anchored.any { (word, n) -> !numberFollows(word, n, titleTokens) }) return 0f
 
         var score = 0f
         var parts = 0
@@ -163,6 +166,25 @@ object Ranking {
         // Pure numbers already passed the hard check above.
         if (parts == 0) return 1f
         return score / parts
+    }
+
+    /**
+     * "legion 5", "fenix 8", "iphone 15": the number belongs to the word before it. A title without
+     * that word, or — for a one-digit generation number — with the number somewhere else
+     * ("Legion Tab Gen 5", "IdeaPad Slim 5"), is another product.
+     */
+    private fun numberFollows(word: String, number: String, t: List<String>): Boolean {
+        val alts = alternatives(word)
+        var seen = false
+        for ((i, tok) in t.withIndex()) {
+            val letters = tok.takeWhile(Char::isLetter)
+            if (alts.none { sameWord(it, letters) || it == letters }) continue
+            seen = true
+            if (number.length > 1) return true
+            if (tok.drop(letters.length).takeWhile(Char::isDigit) == number) return true
+            if ((1..2).any { d -> t.getOrNull(i + d)?.takeWhile(Char::isDigit) == number }) return true
+        }
+        return false
     }
 
     private fun bareNumberPresent(number: String, titleTokens: List<String>, allowedPrefixes: Set<String>): Boolean {

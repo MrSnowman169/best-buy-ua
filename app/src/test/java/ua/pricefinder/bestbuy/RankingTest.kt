@@ -407,4 +407,19 @@ class RankingTest {
         val only = Ranking.annotate("samsung s25", offers.drop(3)).filter { it.relevance >= Ranking.MIN_RELEVANCE }
         assertEquals(3, only.size)
     }
+
+    @Test
+    fun `a generation number belongs to the word before it`() {
+        for (t in listOf("Lenovo Legion Tab Gen 5 12/256GB Wi-Fi", "Ноутбук LENOVO IdeaPad Slim 5 16IPH11", "Lenovo LEGION Y700 Gen5 8,8 TB323FU 12/256", "Lenovo legion y70 2026 5G 12/256"))
+            assertEquals(t, 0f, Ranking.relevance("lenovo legion 5", t))
+        for (t in listOf("Ноутбук Lenovo Legion 5 15IMH05H", "Lenovo Legion Slim 5 16IRH8", "Lenovo Legion5 Pro"))
+            assertTrue(t, Ranking.relevance("lenovo legion 5", t) >= 0.5f)
+        assertTrue(Ranking.relevance("playstation 5", "Ігрова приставка Sony PlayStation 5 Slim 1TB") >= 1f)
+        assertTrue(Ranking.relevance("iphone 15", "Apple iPhone 15 128GB") >= 1f)
+        assertTrue(Ranking.relevance("айфон 15", "Apple iPhone 15 128GB") >= 1f)
+        assertTrue(Ranking.relevance("телевизор samsung 55", "Телевізор Samsung Crystal UHD 55 DU7100") >= 0.5f)
+        assertTrue(Ranking.relevance("сковорода tefal 28", "Сковорода Tefal Simply Clean 28 см") >= 1f)
+        assertTrue(Ranking.relevance("garmin fenix 8", "Garmin Fenix 8 47mm AMOLED") >= 1f)
+        assertEquals(0f, Ranking.relevance("garmin fenix 8", "Garmin Fenix E 47mm 8 days battery"))
+    }
 }

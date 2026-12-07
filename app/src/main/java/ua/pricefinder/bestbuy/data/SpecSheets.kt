@@ -60,11 +60,9 @@ object SpecSheets {
     internal var trace: ((String) -> Unit)? = null
 
     suspend fun fetchAll(titles: List<String>, http: Http): List<SpecSheet?> {
-        val main = fetchFrom(PRICE_NAVIGATOR, titles, http)
-        if (main.all { it != null }) return main
-        val spare = fetchFrom(HOTLINE, titles, http)
-        if (spare.all { it != null }) return spare
-        return main.zip(spare) { a, b -> a ?: b }
+        // One catalogue only. Hotline's pages carry a short summary line (4-10 fields) and cost
+        // two or three more requests per product, so it is not asked.
+        return fetchFrom(PRICE_NAVIGATOR, titles, http)
     }
 
     private suspend fun fetchFrom(site: Site, titles: List<String>, http: Http): List<SpecSheet?> =
@@ -86,9 +84,29 @@ object SpecSheets {
             val hit = pick(title, hits) ?: continue
             val product = page(http, hit.url) ?: return null
             val specs = site.parseSpecs(product)
-            return if (specs.size < 3) null else SpecSheet(site.name, hit.title, hit.url, specs)
+            return if (specs.size < 3) null else SpecSheet(site.name, hit.title, hit.url, withTitleMemory(title, hit.title, specs))
         }
         return null
+    }
+
+    /**
+     * The catalogue entry may be another memory version of the same model ("16/512" for a "12/256" offer).
+     * The offer's own title is right about what is being sold, so its RAM and storage replace the entry's.
+     */
+    internal fun withTitleMemory(title: String, entry: String, specs: List<Pair<String, String>>): List<Pair<String, String>> {
+        val wanted = memoryOf(title)?.split('/')?.takeIf { it.size == 2 } ?: return specs
+        if (memoryOf(entry) == wanted.joinToString("/")) return specs
+        fun size(n: String) = if ((n.toIntOrNull() ?: 0) <= 4) "$n Тб" else "$n Гб"
+        return specs.map { (name, value) ->
+            val n = Ranking.normalize(name)
+            // Keep what follows the size, e.g. "(UFS 4.1)".
+            val tail = value.substringAfter('(', "").let { if (it.isEmpty()) "" else " ($it" }
+            when {
+                n.startsWith("вбудована пам") || n.startsWith("встроенная пам") -> name to size(wanted[1]) + tail
+                n.startsWith("оперативна пам") || n.startsWith("оперативная пам") -> name to "${wanted[0]} Гб" + tail
+                else -> name to value
+            }
+        }
     }
 
     private suspend fun page(http: Http, url: String): Document? = try {

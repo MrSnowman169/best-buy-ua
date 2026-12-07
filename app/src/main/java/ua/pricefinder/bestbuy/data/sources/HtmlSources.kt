@@ -20,9 +20,16 @@ abstract class HtmlSource(
 
     override suspend fun search(query: String, used: Boolean, env: SourceEnv, refurbished: Boolean): List<Offer> {
         val url = url(query)
-        return parse(Jsoup.parse(env.http.get(url), url))
+        val html = env.http.get(url)
+        val offers = parse(Jsoup.parse(html, url))
+        // A page that asks to prove you are human is a refusal, not "nothing found": the site is
+        // shown as unavailable and is left alone rather than retried.
+        if (offers.isEmpty() && BOT_CHECK.containsMatchIn(html.take(4000))) throw java.io.IOException("$name asks for a bot check")
+        return offers
     }
 }
+
+private val BOT_CHECK = Regex("перевірка проти небажаних ботів|checking against unwanted bots|captcha|Just a moment", RegexOption.IGNORE_CASE)
 
 private fun Element.img(selector: String = "img"): String? {
     val el = selectFirst(selector) ?: return null

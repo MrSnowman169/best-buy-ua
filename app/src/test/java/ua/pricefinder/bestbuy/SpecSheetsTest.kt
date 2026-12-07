@@ -195,6 +195,14 @@ class SpecSheetsTest {
         assertFalse(rows[0].differs)
     }
 
+    @Test fun memoryComesFromTheOffersTitle() {
+        val specs = listOf("Оперативна пам'ять" to "16 Гб (LPDDR5X)", "Вбудована пам'ять" to "1 Тб (UFS 4.1)", "Екран" to "6.78\"")
+        val fixed = SpecSheets.withTitleMemory("Смартфон vivo X300 Pro 12/256GB", "Vivo X300 Pro (Europe) 16/1Tb Phantom Black", specs)
+        assertEquals(listOf("12 Гб (LPDDR5X)", "256 Гб (UFS 4.1)", "6.78\""), fixed.map { it.second })
+        assertEquals(specs, SpecSheets.withTitleMemory("vivo X300 Pro 16/1TB", "Vivo X300 Pro 16/1Tb", specs))
+        assertEquals(specs, SpecSheets.withTitleMemory("vivo X300 Pro", "Vivo X300 Pro 16/1Tb", specs))
+    }
+
     // ---------- the real sites: run with SPEC_LIVE=1, a handful of page requests ----------
 
     @Test fun liveSheets() {
