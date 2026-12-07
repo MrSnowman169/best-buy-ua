@@ -140,8 +140,8 @@ private fun Footer(ui: CompareUi, onRetry: () -> Unit, onAddKey: () -> Unit) {
             val provider = ui.provider?.label.orEmpty()
             val note = when {
                 result.sheetSource == null -> s.compareSource(ui.pagesRead, ui.items.size, provider)
-                ui.provider != null -> s.compareSheetSource(result.sheetSource) + " " + s.compareVerdictBy(provider)
-                else -> s.compareSheetSource(result.sheetSource)
+                ui.provider != null -> s.compareSheetSource(result.sheetSource) + " " + s.compareEntries(result.entries) + " " + s.compareVerdictBy(provider)
+                else -> s.compareSheetSource(result.sheetSource) + " " + s.compareEntries(result.entries)
             }
             Text(note, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
             if (ui.verdictError != null) {

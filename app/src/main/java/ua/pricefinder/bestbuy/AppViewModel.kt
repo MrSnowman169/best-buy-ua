@@ -497,7 +497,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun compareSheets(lang: Lang, keys: AiKeys, items: List<SavedItem>, sheets: List<SpecSheet>) {
         val source = sheets.first().source
         val rows = CompareTable.build(sheets)
-        val table = Comparison(rows, summary = "", important = CompareTable.defaultImportant(rows), sheetSource = source)
+        val table = Comparison(rows, summary = "", important = CompareTable.defaultImportant(rows), entries = sheets.map { it.productName }, sheetSource = source)
         if (BuildConfig.DEBUG) {
             Log.d(TAG, "COMPARE table $source: ${rows.size} rows, ${rows.count { it.differs }} differ, ${rows.count { r -> r.values.all { it.isNotBlank() && it != "—" } }} filled for all")
             rows.forEach { r -> Log.d(TAG, "   ${if (r.differs) "*" else " "} ${r.name} = ${r.values.joinToString(" / ") { it.take(60) }}") }

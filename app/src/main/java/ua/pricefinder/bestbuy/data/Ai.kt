@@ -74,6 +74,8 @@ data class Comparison(
     val summary: String,
     /** Rows to show before the "all characteristics" expander, most important first. Empty = show all. */
     val important: List<Int> = emptyList(),
+    /** The catalogue entry each product's values were read from, in product order. */
+    val entries: List<String> = emptyList(),
     /** Per product, in product order. */
     val pros: List<List<String>> = emptyList(),
     val cons: List<List<String>> = emptyList(),
