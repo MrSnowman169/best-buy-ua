@@ -199,13 +199,12 @@ object Ranking {
             for (run in DIGITS.findAll(tok)) {
                 if (run.value != number) continue
                 val before = tok.substring(0, run.range.first).takeLastWhile(Char::isLetter)
-                // A size such as "670x300" or a number buried inside a longer code is not the model "x300".
-                val lettersStart = run.range.first - before.length
-                if (before.isNotEmpty() && lettersStart > 0 && tok[lettersStart - 1].isDigit()) continue
+                // A size such as "670x300" is not the model "x300".
                 if (DIMENSION.containsMatchIn(tok)) continue
                 // A different short prefix means a different model line (A24 vs S24).
                 // A short number in the middle of an article ("MDHH4UA") is not the model "M4".
                 val buried = number.length <= 2 && run.range.last + 1 < tok.length
+                if (prefix.isNotEmpty() && buried && before != prefix) continue // "4K" is not "C4"
                 val previous = t.getOrNull(i - 1)?.takeIf { before.isEmpty() && it.length <= 3 && it.all(Char::isLetter) }
                 val contradicts = prefix.isNotEmpty() && (
                     (before.isNotEmpty() && before != prefix && (before.length <= 2 || buried)) ||
@@ -228,7 +227,7 @@ object Ranking {
         "ремешок", "ремешк", "реминец", "реминц", "держател", "тримач", "креплен", "криплен", "подставк", "пидставк",
         "кеис", "бленд", "кришк", "заглушк", "клетк", "клитк", "штатив", "стилус", "защитн", "захисн", "наклеик",
         "скин", "протектор", "амбушюр", "амбушур", "насадк", "мешок", "мешки", "мишок", "щетк", "щитк",
-        "пулт", "запчаст", "шлеиф", "дисплеи", "екран", "тачскрин", "матриц", "динамик",
+        "пулт", "запчаст", "пидсвитк", "подсветк", "шлеиф", "дисплеи", "екран", "тачскрин", "матриц", "динамик",
         "кнопк", "рамк", "лоток", "брелок", "ремкомплект", "уплотнител", "ущилнювач", "шланг", "колпачок",
         "обложк", "обкладинк", "салфетк", "серветк", "чистящ",
         // spare parts
@@ -456,7 +455,7 @@ object Ranking {
             for (m in keys) {
                 if (tok == m) {
                     if ((1..2).any { d -> t.getOrNull(i + d)?.let { it in SIBLING_WORDS && it !in q.all } == true }) return true
-                } else if (m in q.models && tok.startsWith(m) && tok.drop(m.length) in SIBLING_SUFFIXES) return true
+                } else if (tok.startsWith(m) && tok.drop(m.length) in SIBLING_SUFFIXES) return true
             }
         }
         return false

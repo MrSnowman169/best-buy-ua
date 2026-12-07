@@ -384,6 +384,8 @@ class RankingTest {
         assertTrue(Ranking.relevance("macbook air m4", "Ноутбук Apple MacBook Air 13 M5 A3449 Sky Blue (MDHH4UA/A)") < Ranking.MIN_RELEVANCE)
         assertTrue(Ranking.relevance("macbook air m4", "Ноутбук Apple MacBook Air 13 M4 16/256GB (MW123UA/A)") >= 1f)
         assertTrue(Ranking.relevance("samsung s24", "Samsung Galaxy A 24 6/128") < Ranking.MIN_RELEVANCE)
+        assertEquals(0f, Ranking.relevance("lg oled c4 55", "Телевізор LG AI B6 55 OLED 4K (OLED55B6) EU"))
+        assertTrue(Ranking.relevance("lg oled c4 55", "Телевізор LG OLED55C4 4K") >= 0.5f)
     }
 
     @Test
@@ -398,6 +400,9 @@ class RankingTest {
         assertEquals(listOf("u1", "u2", "u3"), kept)
         val ultra = Ranking.annotate("samsung s25 ultra", offers).filter { it.relevance >= Ranking.MIN_RELEVANCE }.map { it.url }
         assertTrue("u4" in ultra)
+        val phones = (1..4).map { offer(10 + it, "Apple iPhone 16 128GB v$it", 38000.0 + it) } + offer(20, "Apple iPhone 16e 128Gb White", 24000.0)
+        assertTrue(Ranking.annotate("iphone 16", phones).first { it.url == "u20" }.relevance < Ranking.MIN_RELEVANCE)
+        assertTrue(Ranking.isAccessory("lg oled c4 55", "LED підсвітка TV LG 55 L55M6"))
         // Nothing but siblings on sale: they stay.
         val only = Ranking.annotate("samsung s25", offers.drop(3)).filter { it.relevance >= Ranking.MIN_RELEVANCE }
         assertEquals(3, only.size)
