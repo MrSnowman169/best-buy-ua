@@ -272,6 +272,9 @@ class Ai(private val gemini: AiBackend, private val openRouter: AiBackend) {
         return listOf(intro, judgingRules(lang), format, "PRODUCTS\n" + productList(items), facts).joinToString("\n\n")
     }
 
+    /** Debug hook: answers that could not be read. */
+    var trace: ((String) -> Unit)? = null
+
     internal fun parseComparison(text: String, products: Int): Comparison? {
         val root = parseObject(text) ?: return null
         val rows = (root["rows"] as? JsonArray).orEmpty().mapNotNull { r ->
@@ -291,7 +294,9 @@ class Ai(private val gemini: AiBackend, private val openRouter: AiBackend) {
      */
     suspend fun compare(keys: AiKeys, lang: Lang, items: List<CompareInput>): AiAnswer<Comparison>? {
         val answer = complete(keys, null, listOf(ChatMessage(true, comparePrompt(lang, items))), json = true, temperature = 0.1, timeoutMs = 70_000)
-        return parseComparison(answer.value, items.size)?.let { AiAnswer(it, answer.provider) }
+        val parsed = parseComparison(answer.value, items.size)
+        if (parsed == null) trace?.invoke("compare answer from ${answer.provider} not understood: ${answer.value.take(1500)}")
+        return parsed?.let { AiAnswer(it, answer.provider) }
     }
 
     /** Models sometimes wrap JSON in prose or a code fence; take the outermost object. */

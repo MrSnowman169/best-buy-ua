@@ -203,6 +203,16 @@ class SpecSheetsTest {
         assertEquals(specs, SpecSheets.withTitleMemory("vivo X300 Pro", "Vivo X300 Pro 16/1Tb", specs))
     }
 
+    @Test fun salesTalkAfterTheNameIsIgnored() {
+        assertEquals("Vivo X300 Pro", SpecSheets.nameOf("Vivo X300 Pro — флагман 2025, 16/512 ГБ, 12/256 200 Мп, Гарантія"))
+        assertEquals("Vivo X300", SpecSheets.nameOf("Vivo X300, 12/256, black"))
+        assertEquals("Навушники Sony WH-1000XM5 Black", SpecSheets.nameOf("Навушники Sony WH-1000XM5 Black"))
+        assertEquals("vivo x300 pro", SpecSheets.searchQueries("Vivo X300 Pro — флагман 2025, 16/512 ГБ, 12/256 200 Мп, Гарантія").first())
+        val hits = listOf(SpecSheets.Hit("Vivo X300 16/512Gb Phantom Black", "u1"), SpecSheets.Hit("Vivo X300 Pro (China) 12/256Gb Mist Blue", "u2"))
+        assertEquals("u2", SpecSheets.pick("Vivo X300 Pro — флагман 2025, 16/512 ГБ, 12/256 200 Мп, Гарантія", hits)?.url)
+        assertEquals("u1", SpecSheets.pick("Vivo X300, 12/256, black", hits)?.url)
+    }
+
     // ---------- the real sites: run with SPEC_LIVE=1, a handful of page requests ----------
 
     @Test fun liveSheets() {

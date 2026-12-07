@@ -422,4 +422,13 @@ class RankingTest {
         assertTrue(Ranking.relevance("garmin fenix 8", "Garmin Fenix 8 47mm AMOLED") >= 1f)
         assertEquals(0f, Ranking.relevance("garmin fenix 8", "Garmin Fenix E 47mm 8 days battery"))
     }
+
+    @Test
+    fun `a variant asked for has to be in the title`() {
+        assertEquals(0f, Ranking.relevance("vivo x300 pro", "Смартфон Vivo X300 12/512GB Colorfull (Asian Version)"))
+        assertTrue(Ranking.relevance("vivo x300 pro", "VIVO X300Pro, 12/256Гб BLACK") >= 0.5f)
+        assertTrue(Ranking.relevance("vivo x300 pro", "Vivo X300 Pro (China) 12/256Gb Mist Blue") >= 1f)
+        assertTrue(Ranking.relevance("iphone 17 pro max", "Apple iPhone 17 Pro Max 256Gb") >= 1f)
+        assertEquals(0f, Ranking.relevance("iphone 17 pro max", "Apple iPhone 17 Pro 256Gb"))
+    }
 }

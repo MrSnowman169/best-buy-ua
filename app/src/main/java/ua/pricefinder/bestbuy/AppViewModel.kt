@@ -457,6 +457,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         compareJob?.cancel()
         _compare.update { it.copy(state = CompareState.LOADING, result = null, error = null, verdictError = null) }
         compareJob = viewModelScope.launch {
+            if (BuildConfig.DEBUG) di.ai.trace = { Log.d(TAG, it) }
             val sheets = SpecSheets.fetchAll(items.map { it.title }, di.http)
             if (BuildConfig.DEBUG) sheets.forEachIndexed { i, sh -> Log.d(TAG, "compare sheet ${i + 1}: ${sh?.source} | ${sh?.productName} | ${sh?.specs?.size ?: 0} rows") }
             val found = sheets.filterNotNull()

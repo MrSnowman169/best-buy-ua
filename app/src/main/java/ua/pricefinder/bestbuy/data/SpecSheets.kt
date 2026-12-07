@@ -158,6 +158,17 @@ object SpecSheets {
     /** A manufacturer's article number ("b5570623", "sm-s928b" glued): optional in a title. */
     private fun isArticle(token: String) = token.hasDigit() && token.any(Char::isLetter) && token.count(Char::isDigit) >= 5 && token.length >= 8
 
+    private val TAIL = Regex("""\s[—–-]\s|[,|;!]|\s/\s""")
+
+    /**
+     * The part of a listing's title that names the product: sellers put the model first and the
+     * sales talk after a dash or a comma ("Vivo X300 Pro — флагман 2025, 16/512 ГБ, 200 Мп").
+     */
+    internal fun nameOf(title: String): String {
+        val head = TAIL.split(title.trim(), 2).first().trim()
+        return if (Ranking.tokens(head).count { it.all { c -> c in 'a'..'z' || c.isDigit() } } >= 2) head else title
+    }
+
     /** Title words that identify the model: no memory size, colour, market or connectivity words. */
     internal fun modelTokens(title: String): List<String> {
         val cleaned = unglue(title.replace(MEMORY, " ").replace(DECIMAL, " "))
@@ -175,7 +186,8 @@ object SpecSheets {
      */
     internal fun searchQueries(title: String): List<String> {
         // What a shop adds in brackets is a market, a colour or an article number: not for the search box.
-        val tokens = modelTokens(title.replace(BRACKETS, " ")).ifEmpty { modelTokens(title) }
+        val name = nameOf(title)
+        val tokens = modelTokens(name.replace(BRACKETS, " ")).ifEmpty { modelTokens(name) }
         val latin = tokens.filter { it.isLatin() }
         // Shops put the product type in Cyrillic before the brand; the catalogue does not need it.
         val named = if (latin.count { !it.hasDigit() } >= 1 && latin.size >= 2) {
@@ -211,7 +223,8 @@ object SpecSheets {
      * (a colour, a band, an article number) only lowers its score.
      */
     internal fun pick(title: String, hits: List<Hit>): Hit? {
-        val wanted = modelTokens(title.replace(BRACKETS, " ")).ifEmpty { modelTokens(title) }.filter { it.isLatin() }
+        val name = nameOf(title)
+        val wanted = modelTokens(name.replace(BRACKETS, " ")).ifEmpty { modelTokens(name) }.filter { it.isLatin() }
         if (wanted.isEmpty()) return null
         val wantedAll = Ranking.tokens(unglue(title)).toSet()
         val wantedVariants = wanted.toSet() intersect VARIANTS

@@ -153,6 +153,8 @@ object Ranking {
         var score = 0f
         var parts = 0
         val titleWords = titleTokens.flatMap { t -> LETTERS.findAll(t).map { it.value }.toList() }.toSet()
+        // "x300 pro" asks for the Pro: the plain X300 is another phone.
+        if (q.words.any { w -> w in SIBLING_WORDS && w !in titleWords && titleTokens.none { it.endsWith(w) && it.any(Char::isDigit) } }) return 0f
         for (w in q.words) {
             parts++
             if (alternatives(w).any { alt -> titleWords.any { sameWord(alt, it) } }) score += 1f
