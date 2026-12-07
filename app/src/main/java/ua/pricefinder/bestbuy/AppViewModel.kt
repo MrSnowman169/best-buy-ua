@@ -246,7 +246,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return s.copy(offers = offers, annotated = annotated, top = Ranking.top(annotated, filters, options(s)))
     }
 
-    private fun startSearch(query: String, used: Boolean, refurbished: Boolean, verifiedOnly: Boolean = settings.value?.verifiedOnly ?: false) {
+    private fun startSearch(
+        query: String, used: Boolean, refurbished: Boolean,
+        verifiedOnly: Boolean = settings.value?.verifiedOnly ?: false, noOlx: Boolean = settings.value?.noOlx ?: false,
+    ) {
         searchJob?.cancel()
         shopsJob?.cancel()
         aiVerdict = emptyMap()
@@ -266,7 +269,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         searchJob = viewModelScope.launch {
             di.prefs.addHistory(query, used, refurbished)
-            di.engine.search(query, _search.value.conditions, verifiedOnly).collect { progress ->
+            di.engine.search(query, _search.value.conditions, verifiedOnly, noOlx).collect { progress ->
                 _search.update { ranked(it.copy(statuses = progress.statuses), progress.offers) }
             }
             _search.update { it.copy(phase = Phase.DONE) }
@@ -515,6 +518,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: AiException) {
             if (BuildConfig.DEBUG) Log.d(TAG, "compare verdict failed: ${e.kind} ${e.message}")
             show(table, null, e.kind)
+        }
+    }
+
+    fun setNoOlx(on: Boolean) {
+        viewModelScope.launch {
+            di.prefs.setNoOlx(on)
+            val s = _search.value
+            if (s.phase != Phase.IDLE && s.query.isNotBlank()) startSearch(s.query, s.used, s.refurbished, noOlx = on)
         }
     }
 

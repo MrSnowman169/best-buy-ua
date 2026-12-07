@@ -62,6 +62,8 @@ data class Settings(
     val topSize: Int = Ranking.TOP_SIZE,
     /** Search only the short list of verified shops. */
     val verifiedOnly: Boolean = false,
+    /** Skip OLX: private sellers are not checked by anyone. */
+    val noOlx: Boolean = false,
     val saved: Saved = Saved(),
 ) {
     val aiKeys: AiKeys get() = AiKeys(apiKey, openRouterKey)
@@ -79,6 +81,7 @@ class Prefs(private val context: Context) {
         val openRouterKey = stringPreferencesKey("openrouter_key_enc")
         val topSize = intPreferencesKey("top_size")
         val verifiedOnly = booleanPreferencesKey("verified_only")
+        val noOlx = booleanPreferencesKey("no_olx")
         val saved = stringPreferencesKey("saved")
         val onboarded = booleanPreferencesKey("onboarded")
         val history = stringPreferencesKey("history")
@@ -97,6 +100,7 @@ class Prefs(private val context: Context) {
             openRouterKey = p[Keys.openRouterKey]?.let(KeyVault::decrypt).orEmpty(),
             topSize = (p[Keys.topSize] ?: Ranking.TOP_SIZE).coerceIn(Ranking.TOP_SIZE, Ranking.MAX_TOP_SIZE),
             verifiedOnly = p[Keys.verifiedOnly] ?: false,
+            noOlx = p[Keys.noOlx] ?: false,
             saved = p[Keys.saved]?.let { runCatching { json.decodeFromString<Saved>(it) }.getOrNull() } ?: Saved(),
             onboarded = p[Keys.onboarded] ?: false,
             history = p[Keys.history]?.let { runCatching { json.decodeFromString<List<HistoryEntry>>(it) }.getOrNull() }.orEmpty(),
@@ -120,6 +124,7 @@ class Prefs(private val context: Context) {
 
     suspend fun setTopSize(size: Int) = context.dataStore.edit { it[Keys.topSize] = size }
     suspend fun setVerifiedOnly(on: Boolean) = context.dataStore.edit { it[Keys.verifiedOnly] = on }
+    suspend fun setNoOlx(on: Boolean) = context.dataStore.edit { it[Keys.noOlx] = on }
 
     /** Atomically replaces the saved products with [change] applied to the current ones. */
     suspend fun updateSaved(change: (Saved) -> Saved) = context.dataStore.edit { p ->

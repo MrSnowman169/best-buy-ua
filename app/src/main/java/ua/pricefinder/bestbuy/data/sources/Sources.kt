@@ -7,6 +7,8 @@ object Sources {
         Comfy, Foxtrot, Citrus, Moyo, Epicentr, Brain, Stylus, Telemart, Kasta, PriceNavigator, Olx,
     )
 
-    fun forMode(used: Boolean, verifiedOnly: Boolean = false): List<Source> =
-        all.filter { (if (used) it.handlesUsed else it.handlesNew) && (!verifiedOnly || it.verified) }
+    const val OLX_ID = "olx"
+
+    fun forMode(used: Boolean, verifiedOnly: Boolean = false, noOlx: Boolean = false): List<Source> =
+        all.filter { (if (used) it.handlesUsed else it.handlesNew) && (!verifiedOnly || it.verified) && !(noOlx && it.id == OLX_ID) }
 }

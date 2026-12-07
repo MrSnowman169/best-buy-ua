@@ -119,6 +119,13 @@ fun SettingsScreen(vm: AppViewModel, settings: Settings, editKeyInitially: Boole
                     Switch(checked = settings.verifiedOnly, onCheckedChange = vm::setVerifiedOnly)
                 }
             }
+            Section(s.noOlx) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(s.noOlxBody, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(12.dp))
+                    Switch(checked = settings.noOlx, onCheckedChange = vm::setNoOlx)
+                }
+            }
             Section(s.assistantsTitle) {
                 KeyBlock(vm, AiProvider.GEMINI, s.geminiKey, null, settings.apiKey, editKeyInitially)
                 HorizontalDivider(Modifier.padding(vertical = 12.dp), color = scheme.outlineVariant.copy(alpha = 0.5f))
@@ -135,8 +142,6 @@ fun SettingsScreen(vm: AppViewModel, settings: Settings, editKeyInitially: Boole
                 Text(s.aboutBody(Sources.all.size), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
                 Text(Sources.all.joinToString(" · ") { it.name }, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                Spacer(Modifier.height(8.dp))
-                Text(s.rateNote, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(16.dp))
         }

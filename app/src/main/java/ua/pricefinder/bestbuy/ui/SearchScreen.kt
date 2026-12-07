@@ -597,8 +597,6 @@ private fun SitesSheet(statuses: List<SourceStatus>, onDismiss: () -> Unit) {
         LazyColumn(contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 32.dp)) {
             item {
                 Text(s.sitesTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(4.dp))
-                Text(s.rateNote, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                 Spacer(Modifier.height(12.dp))
             }
             items(statuses, key = { it.id }) { st ->

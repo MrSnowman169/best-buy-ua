@@ -35,7 +35,8 @@ class SearchEngine(private val env: SourceEnv) {
         query: String,
         conditions: Set<Condition>,
         verifiedOnly: Boolean = false,
-        sources: List<Source> = Sources.forMode(Condition.NEW !in conditions, verifiedOnly),
+        noOlx: Boolean = false,
+        sources: List<Source> = Sources.forMode(Condition.NEW !in conditions, verifiedOnly, noOlx),
     ): Flow<SearchProgress> = channelFlow {
         val used = Condition.NEW !in conditions
         val refurbishedOnly = conditions == setOf(Condition.REFURBISHED)
