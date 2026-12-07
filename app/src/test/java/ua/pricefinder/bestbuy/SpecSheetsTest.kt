@@ -33,7 +33,7 @@ class SpecSheetsTest {
 
     @Test fun queryHasShorterRetry() {
         val q = SpecSheets.searchQueries("Apple iPhone 15 Pro Max 256GB Natural Titanium")
-        assertEquals(listOf("apple iphone 15 pro max", "apple iphone 15"), q)
+        assertEquals("apple iphone 15 pro max", q.first()); assertTrue("apple iphone 15" in q)
     }
 
     @Test fun cyrillicOnlyTitleStillGivesQuery() {
@@ -200,6 +200,7 @@ class SpecSheetsTest {
     @Test fun liveSheets() {
         assumeTrue(System.getenv("SPEC_LIVE") == "1")
         val titles = (System.getenv("SPEC_TITLES") ?: "Смартфон vivo X300 16/512GB Phantom Black|Смартфон vivo X300 Pro 12/256GB Mist Blue").split('|')
+        SpecSheets.trace = { println("LIVE trace $it") }
         val sheets = runBlocking { SpecSheets.fetchAll(titles, Http()) }
         sheets.forEachIndexed { i, s -> println("LIVE ${titles[i]} -> ${s?.source} | ${s?.productName} | ${s?.specs?.size} rows | ${s?.url}") }
         if (sheets.all { it != null }) {

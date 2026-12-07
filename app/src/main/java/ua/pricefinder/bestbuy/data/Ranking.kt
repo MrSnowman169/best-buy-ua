@@ -34,6 +34,8 @@ object Ranking {
     private val SPLIT = Regex("""[^\p{L}\p{N}]+""")
     private val DIGITS = Regex("""\d+""")
     private val LETTERS = Regex("""\p{L}+""")
+    private val HYPHEN_MODEL = Regex("""(?<![\p{L}\p{N}])(\p{L}{1,3})-(\d[\p{L}\p{N}]*)""")
+    private val DIMENSION = Regex("""\d[xх]\d""")
 
     fun tokens(s: String): List<String> = normalize(s).split(SPLIT).filter { it.isNotEmpty() }
 
@@ -113,7 +115,8 @@ object Ranking {
     // ---------- relevance ----------
 
     private class Query(raw: String) {
-        val all: List<String> = tokens(raw).filter { it !in STOP_WORDS }
+        /** "wh-1000xm5" is one model name: "WF-1000XM5" must not pass as two thirds of a match. */
+        val all: List<String> = tokens(HYPHEN_MODEL.replace(normalize(raw), "$1$2")).filter { it !in STOP_WORDS }
         /** Every digit run in the query: these are model numbers / sizes and must match exactly. */
         val numbers: List<String> = all.flatMap { t -> DIGITS.findAll(t).map { it.value }.toList() }
         /** Numbers typed on their own ("15" in "iphone 15"), as opposed to inside a model like "a6400". */
@@ -189,13 +192,25 @@ object Ranking {
         val prefix = m.takeWhile(Char::isLetter)
         val number = m.drop(prefix.length).takeWhile(Char::isDigit)
         if (number.isEmpty()) return 0f
-        for (tok in t) {
+        // "15t" or "3a" is not just "15" or "3": with a letter after the number the whole code has to be there.
+        if (m.length > prefix.length + number.length) return 0f
+        for ((i, tok) in t.withIndex()) {
             if (tok.startsWith(m)) continue // longer model name that merely begins the same way
             for (run in DIGITS.findAll(tok)) {
                 if (run.value != number) continue
                 val before = tok.substring(0, run.range.first).takeLastWhile(Char::isLetter)
+                // A size such as "670x300" or a number buried inside a longer code is not the model "x300".
+                val lettersStart = run.range.first - before.length
+                if (before.isNotEmpty() && lettersStart > 0 && tok[lettersStart - 1].isDigit()) continue
+                if (DIMENSION.containsMatchIn(tok)) continue
                 // A different short prefix means a different model line (A24 vs S24).
-                val contradicts = prefix.isNotEmpty() && before.isNotEmpty() && before.length <= 2 && before != prefix
+                // A short number in the middle of an article ("MDHH4UA") is not the model "M4".
+                val buried = number.length <= 2 && run.range.last + 1 < tok.length
+                val previous = t.getOrNull(i - 1)?.takeIf { before.isEmpty() && it.length <= 3 && it.all(Char::isLetter) }
+                val contradicts = prefix.isNotEmpty() && (
+                    (before.isNotEmpty() && before != prefix && (before.length <= 2 || buried)) ||
+                        (previous != null && previous != prefix && run.range.first == 0)
+                    )
                 if (!contradicts) return 0.6f
             }
         }
@@ -220,7 +235,7 @@ object Ranking {
         "редуктор", "статор", "ротор", "якор", "шестерн", "подшипник", "пидшипник", "салник", "манжет", "помпа", "клапан",
         "амортизатор", "крестовин", "хрестовин", "филтр",
         "case", "cover", "glass", "protector", "charger", "cable", "battery", "strap", "holder", "mount",
-        "tripod", "cage", "adapter", "film", "skin", "sleeve", "hydrogel", "popsocket",
+        "tripod", "cage", "adapter", "film", "skin", "sleeve", "hydrogel", "popsocket", "attachment", "nozzle",
     )
 
     /**
@@ -424,7 +439,38 @@ object Ranking {
             // ... except where the wording leaves no doubt: a case is a case even if no phone was found.
             return scored.map { if (aiVerdict[it.url] == false) it else it.copy(accessory = it.accessory && isObviousAccessory(q, it.title)) }
         }
-        return priceFloor(dominantType(q, scored, aiVerdict), aiVerdict)
+        return priceFloor(siblings(q, dominantType(q, scored, aiVerdict), aiVerdict), aiVerdict)
+    }
+
+    /** Words that make a neighbouring model out of the one asked for: "S25" -> "S25 Ultra", "X300" -> "X300 FE". */
+    private val SIBLING_WORDS = setOf("pro", "ultra", "max", "plus", "fe", "lite", "mini", "edge", "fold", "flip", "note", "про", "ультра", "макс", "плюс", "лайт", "мини")
+    private val SIBLING_SUFFIXES = SIBLING_WORDS + setOf("s", "e", "t", "x")
+    private const val SIBLING_MIN_EXACT = 3
+
+    /** True when the title is a sibling ("X300 FE", "X300s", "S25 Ultra") of a model the query names without that word. */
+    private fun isSibling(q: Query, title: String): Boolean {
+        val keys = q.models + q.bareNumbers
+        if (keys.isEmpty()) return false
+        val t = tokens(title)
+        for ((i, tok) in t.withIndex()) {
+            for (m in keys) {
+                if (tok == m) {
+                    if ((1..2).any { d -> t.getOrNull(i + d)?.let { it in SIBLING_WORDS && it !in q.all } == true }) return true
+                } else if (m in q.models && tok.startsWith(m) && tok.drop(m.length) in SIBLING_SUFFIXES) return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * "samsung s25" means the S25, not the S25 Ultra or S25 FE: when the model itself is on sale
+     * in several places, its siblings are left out. When it is not, they stay — better than nothing.
+     */
+    private fun siblings(q: Query, scored: List<Offer>, aiVerdict: Map<String, Boolean>): List<Offer> {
+        val live = scored.filter { it.relevance >= MIN_RELEVANCE && !it.accessory }
+        val sibling = live.filter { aiVerdict[it.url] != true && isSibling(q, it.title) }.map { it.sourceId + "|" + it.url }.toSet()
+        if (sibling.isEmpty() || live.size - sibling.size < SIBLING_MIN_EXACT) return scored
+        return scored.map { if (it.sourceId + "|" + it.url in sibling) it.copy(relevance = 0f) else it }
     }
 
     private const val DOMINANT_MIN_TITLES = 4

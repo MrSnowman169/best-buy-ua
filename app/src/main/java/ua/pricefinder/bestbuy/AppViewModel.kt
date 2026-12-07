@@ -494,6 +494,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val source = sheets.first().source
         val rows = CompareTable.build(sheets)
         val table = Comparison(rows, summary = "", important = CompareTable.defaultImportant(rows), sheetSource = source)
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "COMPARE table $source: ${rows.size} rows, ${rows.count { it.differs }} differ, ${rows.count { r -> r.values.all { it.isNotBlank() && it != "—" } }} filled for all")
+            rows.forEach { r -> Log.d(TAG, "   ${if (r.differs) "*" else " "} ${r.name} = ${r.values.joinToString(" / ") { it.take(60) }}") }
+        }
         fun show(result: Comparison, provider: AiProvider?, error: AiException.Kind?) = _compare.update {
             it.copy(state = CompareState.DONE, result = result, provider = provider, pagesRead = items.size, verdictError = error)
         }

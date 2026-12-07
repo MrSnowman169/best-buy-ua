@@ -152,6 +152,14 @@ class MainActivity : ComponentActivity() {
             vm.search.value.top.take(n).forEach { vm.toggleCompare(it.toSaved()) }
             debugScreen.tryEmit("COMPARE")
         }
+        // --es debug_compare_titles "vivo X300|vivo X300 Pro" : compare products given by name only.
+        intent.getStringExtra("debug_compare_titles")?.let { names ->
+            vm.clearCompare()
+            names.split('|').map { it.trim() }.filter { it.isNotEmpty() }.forEach {
+                vm.toggleCompare(ua.pricefinder.bestbuy.data.SavedItem(url = "debug://" + it, title = it, price = 0.0, sourceId = "debug", sourceName = "debug"))
+            }
+            debugScreen.tryEmit("COMPARE")
+        }
         // --ei debug_save 4 : bookmark the first N offers;  --ez debug_sort true : sort saved products into folders.
         intent.getIntExtra("debug_save", 0).takeIf { it > 0 }?.let { n -> vm.search.value.top.take(n).forEach { vm.save(it.toSaved(), null) } }
         if (intent.getBooleanExtra("debug_sort", false)) vm.sortIntoFolders(null, all = true, lang = lang)

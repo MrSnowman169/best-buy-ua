@@ -225,6 +225,8 @@ class RankingTest {
         "Наклейка на Vivo X300 Pro карбон",
         "Photographer Kit для VIVO X300 Pro, набір для професійної фотографії",
     )
+    /** The X300 itself: Pro, FE and Ultra are other phones and give way when the X300 is on sale. */
+    private val vivoPlain get() = vivoPhones.filterNot { Regex("""(?i)x300\s?(pro|fe|ultra)""").containsMatchIn(it) }
     private val vivoStrangers = listOf("Драбина алюмінієва трисекційна VIVO X300 3x7 сходинок")
 
     private fun vivoOffers(): List<Offer> {
@@ -245,7 +247,7 @@ class RankingTest {
 
     @Test fun vivoSearchWithoutCategoryShowsOnlyPhones() {
         val top = Ranking.top(Ranking.annotate("vivo x300", vivoOffers()), Filters(), TopOptions(size = 50))
-        assertEquals(vivoPhones.toSet(), top.map { it.title }.toSet())
+        assertEquals(vivoPlain.toSet(), top.map { it.title }.toSet())
     }
 
     @Test fun ladderIsNotRelevantEvenWithAccessoriesShown() {
@@ -258,7 +260,7 @@ class RankingTest {
         val phones = Categories.byId("smartphones")!!
         for (picked in listOf(false, true)) for (hide in listOf(true, false)) {
             val top = Ranking.top(annotated, Filters(hideAccessories = hide), TopOptions(size = 50, category = phones, categoryPicked = picked))
-            assertEquals("picked=$picked hide=$hide", vivoPhones.toSet(), top.map { it.title }.toSet())
+            assertEquals("picked=$picked hide=$hide", vivoPlain.toSet(), top.map { it.title }.toSet())
         }
     }
 
@@ -284,7 +286,7 @@ class RankingTest {
 
     @Test fun typeWordAfterTheProductNameIsOnlyADescription() {
         val offers = (1..5).map { offer("Смартфон Samsung Galaxy S24 8/256 v$it", 30000.0 + it, "s$it") } +
-            offer("Samsung S24 Ultra 12/256 навушники не входять", 41000.0, "s7")
+            offer("Samsung S24 12/256 навушники не входять", 41000.0, "s7")
         val top = Ranking.top(Ranking.annotate("samsung s24", offers), Filters(), TopOptions(size = 50))
         assertEquals(6, top.size)
     }
@@ -362,5 +364,42 @@ class RankingTest {
         assertTrue(Ranking.top(annotated, Filters(hideAccessories = false), TopOptions(size = 50)).any { it.title.startsWith("Чохол") })
         // A brand line ("redmi") before the model is only a hint, not another product type.
         assertTrue(annotated.first { it.title.startsWith("Xiaomi") }.relevance >= Ranking.MIN_RELEVANCE)
+    }
+
+    @Test
+    fun `a size is not a model`() {
+        assertEquals(0f, Ranking.relevance("vivo x300", "Terma Vivo 670x300 (WGVOV067030)"))
+        assertEquals(0f, Ranking.relevance("vivo x300", "Рушникосушка Terma Vivo 300x910"))
+        assertTrue(Ranking.relevance("vivo x300", "Смартфон Vivo X300 12/256Gb") >= 1f)
+        assertTrue(Ranking.relevance("sony a6400", "Sony Alpha 6400 Body") > 0.5f)
+    }
+
+    @Test
+    fun `a model code is matched whole`() {
+        assertEquals(0f, Ranking.relevance("xiaomi 15t", "XIAOMI Smart TV 55 4K Android 15"))
+        assertTrue(Ranking.relevance("xiaomi 15t", "Xiaomi 15T 12/512Gb Black") >= 1f)
+        assertTrue(Ranking.relevance("sony wh-1000xm5", "Sony WF-1000XM5 Silver (WF1000XM5S.CE7)") < Ranking.MIN_RELEVANCE)
+        assertTrue(Ranking.relevance("sony wh-1000xm5", "Навушники Sony WH-1000XM5 Black (WH1000XM5B.CE7)") >= 1f)
+        assertTrue(Ranking.relevance("sony wh-1000xm5", "Sony Noise Cancelling WH1000XM5 Black") >= 1f)
+        assertTrue(Ranking.relevance("macbook air m4", "Ноутбук Apple MacBook Air 13 M5 A3449 Sky Blue (MDHH4UA/A)") < Ranking.MIN_RELEVANCE)
+        assertTrue(Ranking.relevance("macbook air m4", "Ноутбук Apple MacBook Air 13 M4 16/256GB (MW123UA/A)") >= 1f)
+        assertTrue(Ranking.relevance("samsung s24", "Samsung Galaxy A 24 6/128") < Ranking.MIN_RELEVANCE)
+    }
+
+    @Test
+    fun `siblings of the asked model are left out when the model itself is on sale`() {
+        fun offer(i: Int, title: String, price: Double) = Offer(sourceId = "s$i", sourceName = "s", title = title, price = price, url = "u$i")
+        val offers = listOf(
+            offer(1, "Samsung Galaxy S25 12/256GB Navy", 30000.0), offer(2, "Смартфон Samsung Galaxy S25 12/256 Silver", 31000.0),
+            offer(3, "Samsung S25 12/128", 29000.0), offer(4, "Samsung Galaxy S25 Ultra 12/256GB", 45000.0),
+            offer(5, "Samsung Galaxy S25 FE 8/128GB", 23000.0), offer(6, "Samsung Galaxy S25FE 8/256", 24000.0),
+        )
+        val kept = Ranking.annotate("samsung s25", offers).filter { it.relevance >= Ranking.MIN_RELEVANCE }.map { it.url }
+        assertEquals(listOf("u1", "u2", "u3"), kept)
+        val ultra = Ranking.annotate("samsung s25 ultra", offers).filter { it.relevance >= Ranking.MIN_RELEVANCE }.map { it.url }
+        assertTrue("u4" in ultra)
+        // Nothing but siblings on sale: they stay.
+        val only = Ranking.annotate("samsung s25", offers.drop(3)).filter { it.relevance >= Ranking.MIN_RELEVANCE }
+        assertEquals(3, only.size)
     }
 }

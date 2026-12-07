@@ -56,6 +56,9 @@ object SpecSheets {
      * site whenever that is possible: the main site first, then the spare one for everything, and
      * only as a last resort a mix.
      */
+    /** Test hook: what each search returned. */
+    internal var trace: ((String) -> Unit)? = null
+
     suspend fun fetchAll(titles: List<String>, http: Http): List<SpecSheet?> {
         val main = fetchFrom(PRICE_NAVIGATOR, titles, http)
         if (main.all { it != null }) return main
@@ -79,6 +82,7 @@ object SpecSheets {
                 val name = search.selectFirst("h1")?.text().orEmpty()
                 if (pick(title, listOf(Hit(name, url))) != null) return SpecSheet(site.name, name, search.location().ifEmpty { url }, direct)
             }
+            trace?.invoke("${site.name} '$query' -> ${hits.size} hits: " + hits.take(12).joinToString(" ; ") { it.title })
             val hit = pick(title, hits) ?: continue
             val product = page(http, hit.url) ?: return null
             val specs = site.parseSpecs(product)
@@ -134,7 +138,7 @@ object SpecSheets {
     private fun String.isLatin() = all { it in 'a'..'z' || it.isDigit() }
 
     /** A manufacturer's article number ("b5570623", "sm-s928b" glued): optional in a title. */
-    private fun isArticle(token: String) = token.hasDigit() && token.any(Char::isLetter) && token.count(Char::isDigit) >= 5
+    private fun isArticle(token: String) = token.hasDigit() && token.any(Char::isLetter) && token.count(Char::isDigit) >= 5 && token.length >= 8
 
     /** Title words that identify the model: no memory size, colour, market or connectivity words. */
     internal fun modelTokens(title: String): List<String> {
@@ -161,9 +165,14 @@ object SpecSheets {
             tokens.drop(start).filter { it.isLatin() }
         } else tokens
         val model = named.filterNot(::isArticle).ifEmpty { named }
-        val full = model.take(5).joinToString(" ")
-        val short = model.take(3).joinToString(" ")
-        return listOf(full, short).filter { it.isNotBlank() }.distinct()
+        // A lone trailing letter is a colour code ("27GS60F-B").
+        val trimmed = model.dropLastWhile { it.length == 1 && it[0].isLetter() }.ifEmpty { model }
+        val full = trimmed.take(5).joinToString(" ")
+        val short = trimmed.take(3).joinToString(" ")
+        val names = trimmed.filter { !it.hasDigit() }.take(3).joinToString(" ")
+        // Some catalogues write "WGG 244ZKUA" for "WGG244ZKUA".
+        val split = trimmed.take(5).joinToString(" ") { t -> Regex("""^(\p{L}{2,4})(\d\w+)$""").replace(t, "$1 $2") }
+        return listOf(full, split, short, names).filter { it.isNotBlank() }.distinct()
     }
 
     /** "6700" in one title and "a6700" in another are the same model when the letter abbreviates a word ("Alpha"). */
@@ -174,50 +183,82 @@ object SpecSheets {
             words.any { it.length > 1 && it[0] == long[0] }
     }
 
+    /** "s25" and "s24" have the same shape, "1000xm5" and "1000xm4" too: same line, different model. */
+    private fun shape(token: String) = token.replace(Regex("""\d+"""), "0").replace(Regex("""\p{L}+"""), "a")
+
     /**
-     * The search hit that is the same model as [title], or null. Strict on purpose: a sheet of the
-     * wrong model ("X300 Pro" for "X300", a kit for a body) is worse than no sheet.
+     * The search hit that is the same model as [title], or null. A sheet of the wrong model
+     * ("X300 Pro" for "X300", "XM4" for "XM5", a 51 mm watch for a 47 mm one) is worse than no
+     * sheet, so anything that contradicts the title is refused; what a hit merely adds
+     * (a colour, a band, an article number) only lowers its score.
      */
     internal fun pick(title: String, hits: List<Hit>): Hit? {
-        val wanted = modelTokens(title)
+        val wanted = modelTokens(title.replace(BRACKETS, " ")).ifEmpty { modelTokens(title) }.filter { it.isLatin() }
         if (wanted.isEmpty()) return null
-        val wantedSet = wanted.toSet()
         val wantedAll = Ranking.tokens(unglue(title)).toSet()
-        val wantedVariants = wantedSet intersect VARIANTS
-        val wantedArticles = wantedSet.filter(::isArticle).toSet()
+        val wantedVariants = wanted.toSet() intersect VARIANTS
+        val wantedWords = wanted.filter { !it.hasDigit() }
+        val wantedCodes = wanted.filter { it.hasDigit() && it.any(Char::isLetter) && !isArticle(it) }
+        val wantedNumbers = wanted.filter { it.all(Char::isDigit) }
+        val wantedArticles = Ranking.tokens(title).filter(::isArticle).toSet()
         val wantedMemory = memoryOf(title)
-        // The numbers that name the model stand at the front of a title; later ones are specifications.
-        val wantedQuery = searchQueries(title).firstOrNull().orEmpty().split(' ').filter { it.isNotEmpty() }
-        val wantedModel = wantedQuery.filter { it.hasDigit() }
-        val wantedNames = wantedQuery.filter { !it.hasDigit() && it.isLatin() }
+        val brand = wantedWords.firstOrNull()
 
         var best: Hit? = null
         var bestScore = 0f
         for (hit in hits) {
-            val tokens = modelTokens(hit.title)
+            val tokens = modelTokens(hit.title.replace(BRACKETS, " ")).filter { it.isLatin() }
             if (tokens.isEmpty()) continue
             val set = tokens.toSet()
+            if (brand != null && brand !in set) continue
             if ((set intersect VARIANTS) != wantedVariants) continue
-            val words = set.filter { !it.hasDigit() }
-            val allWords = words.toSet() + wantedSet.filter { !it.hasDigit() }
-            val numbered = set.filter { it.hasDigit() && !isArticle(it) }
-            if (numbered.any { n -> wantedAll.none { sameModelToken(n, it, allWords) } }) continue
-            if (wantedModel.any { n -> !isArticle(n) && set.none { sameModelToken(n, it, allWords) } }) continue
-            // Names must agree both ways ("Tefal Halo" is not "Tefal Unlimited"). One side may leave a
-            // series word out ("Sony A6700" / "Sony Alpha A6700"), but only next to a model code that matched.
-            val hasCode = numbered.any { n -> n.any(Char::isLetter) }
-            val unknown = words.count { it.isLatin() && it !in wantedSet } + wantedNames.count { it !in set }
-            if (unknown > if (hasCode) 1 else 0) continue
-            val shared = words.count { it in wantedSet }
-            if (words.isNotEmpty() && shared * 2 < words.size) continue
-            if (words.isEmpty() && numbered.isEmpty()) continue
+            val words = set.filter { !it.hasDigit() }.toSet() + wantedWords
+            // "UX3405" is "UX3405CA"; a catalogue may also write "WGG 244ZKUA" for "WGG244ZKUA".
+            fun same(a: String, b: String): Boolean {
+                if (sameModelToken(a, b, words)) return true
+                if (!a.hasDigit() || !b.hasDigit() || !a.any(Char::isLetter) || !b.any(Char::isLetter)) return false
+                val (long, short) = if (a.length >= b.length) a to b else b to a
+                return short.length >= 5 && long.startsWith(short) && long.drop(short.length).all(Char::isLetter)
+            }
+            val joined = tokens.joinToString("")
+            val wantedJoined = wanted.joinToString("")
 
-            var score = if (words.isEmpty()) 1f else shared.toFloat() / words.size
-            val articles = set.filter(::isArticle).toSet()
-            if (wantedArticles.isNotEmpty() && articles.isNotEmpty()) score += if ((articles intersect wantedArticles).isNotEmpty()) 0.5f else -0.3f
+            var penalty = 0f
+            var refused = false
+            // Model codes the hit carries: a different code of the same line is another product.
+            for (code in tokens.filter { it.hasDigit() && it.any(Char::isLetter) && !isArticle(it) }) {
+                if (wantedAll.any { same(code, it) } || (code.length >= 5 && code in wantedJoined)) continue
+                if (wantedCodes.any { shape(it) == shape(code) }) refused = true else penalty += 0.15f
+            }
+            // Model codes the title carries: they have to be there, short ones ("M4") may be left out.
+            for (code in wantedCodes) {
+                if (set.any { same(code, it) } || (code.length >= 5 && code in joined)) continue
+                if (code.length >= 3) refused = true else penalty += 0.25f
+            }
+            // Plain numbers next to the name: "Fenix 8" is not "Fenix 7", 47 mm is not 51 mm.
+            for (n in tokens.take(4).filter { it.all(Char::isDigit) }) {
+                if (wantedAll.any { same(n, it) }) continue
+                if (wantedNumbers.isNotEmpty()) refused = true else penalty += 0.15f
+            }
+            for (n in wantedNumbers.take(2)) if (set.none { same(n, it) }) penalty += 0.3f
+            if (refused) continue
+            // Names: "UltraFine" is not "UltraGear", "Halo" is not "Unlimited".
+            val head = tokens.take(5).filter { !it.hasDigit() }
+            val unknown = head.count { it !in wantedAll } + wantedWords.count { it !in set }
+            if (unknown > 2) continue
+            penalty += unknown * 0.2f
+
+            val found = wanted.count { w -> set.any { same(w, it) } }
+            var score = found.toFloat() / wanted.size - penalty
+            val articles = Ranking.tokens(hit.title).filter(::isArticle).toSet()
+            val hitJoined = Ranking.tokens(hit.title).joinToString("")
+            if (wantedArticles.isNotEmpty()) score += when {
+                wantedArticles.any { it in hitJoined } || articles.any { a -> wantedArticles.any { a in it } } -> 0.5f
+                else -> -0.4f // the title names an exact article and this entry is not it
+            }
             val memory = memoryOf(hit.title)
-            if (wantedMemory != null && memory != null) score += if (memory == wantedMemory) 0.2f else -0.05f
-            if (score > bestScore) {
+            if (wantedMemory != null && memory != null) score += if (memory == wantedMemory) 0.2f else -0.1f
+            if (score >= 0.5f && score > bestScore) {
                 best = hit
                 bestScore = score
             }
