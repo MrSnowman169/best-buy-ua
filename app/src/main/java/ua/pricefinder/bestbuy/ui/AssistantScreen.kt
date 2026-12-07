@@ -60,6 +60,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
@@ -242,7 +244,6 @@ private fun Typing(modifier: Modifier = Modifier) {
     }
 }
 
-private val BOLD = Regex("""\*\*(.+?)\*\*""")
 private val BULLET = Regex("""(?m)^\s*[*-]\s+""")
 private val HEADING = Regex("""(?m)^#{1,4}\s+""")
 
@@ -250,10 +251,20 @@ private val HEADING = Regex("""(?m)^#{1,4}\s+""")
 private fun markdownLite(text: String): AnnotatedString = buildAnnotatedString {
     val clean = text.replace(BULLET, "• ").replace(HEADING, "")
     var at = 0
-    for (m in BOLD.findAll(clean)) {
+    for (m in INLINE.findAll(clean)) {
         append(clean.substring(at, m.range.first))
-        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(m.groupValues[1]) }
+        val bold = m.groups[1]?.value
+        val code = m.groups[2]?.value
+        val italic = m.groups[3]?.value ?: m.groups[4]?.value
+        when {
+            bold != null -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(bold) }
+            code != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(code) }
+            italic != null -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(italic.replace("`", "")) }
+        }
         at = m.range.last + 1
     }
     append(clean.substring(at))
 }
+
+/** **bold**, `code`, *italic* and _italic_: the marks are dropped, the text keeps its style. */
+private val INLINE = Regex("""\*\*(.+?)\*\*|`([^`\n]+)`|(?<![\p{L}\p{N}*])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}_])_(?!\s)([^_\n]+?)(?<!\s)_(?![\p{L}\p{N}_])""")
